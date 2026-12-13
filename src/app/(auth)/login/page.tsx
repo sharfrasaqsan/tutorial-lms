@@ -11,7 +11,7 @@ export const metadata: Metadata = {
 async function LoginFormWithParams({
   searchParams,
 }: {
-  searchParams: Promise<{ reason?: string }>;
+  searchParams: Promise<{ reason?: string; next?: string }>;
 }) {
   const params = await searchParams;
   const initialNotice =
@@ -19,13 +19,13 @@ async function LoginFormWithParams({
       ? "Your account is inactive. Please contact your teacher."
       : null;
 
-  return <LoginForm initialNotice={initialNotice} />;
+  return <LoginForm initialNotice={initialNotice} nextPath={params.next ?? null} />;
 }
 
 export default function LoginPage({
   searchParams,
 }: {
-  searchParams: Promise<{ reason?: string }>;
+  searchParams: Promise<{ reason?: string; next?: string }>;
 }) {
   return (
     <main className="min-h-dvh bg-bg px-5 py-10 md:flex md:items-center md:justify-center md:px-6 md:py-12">

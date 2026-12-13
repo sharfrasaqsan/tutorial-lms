@@ -10,3 +10,4 @@ export {
   Skeleton,
 } from "./Skeleton";
 export { Spinner, type SpinnerProps, type SpinnerSize } from "./Spinner";
+export { ToastProvider, useToast, type ToastVariant } from "./Toast";

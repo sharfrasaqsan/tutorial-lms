@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { ToastProvider } from "@/components/ui";
 import { cn } from "@/lib/utils/cn";
 import { DesktopSidebar } from "./DesktopSidebar";
 import { MobileHeader } from "./MobileHeader";
@@ -26,7 +27,15 @@ export function RoleShell({
   children,
 }: RoleShellProps) {
   return (
-    <div className="min-h-dvh overflow-x-hidden bg-bg text-ink">
+    <ToastProvider>
+      <div className="min-h-dvh overflow-x-hidden bg-bg text-ink">
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:rounded-[10px] focus:border focus:border-accent focus:bg-white focus:px-4 focus:py-2.5 focus:text-sm focus:font-medium focus:text-ink"
+      >
+        Skip to main content
+      </a>
+
       <DesktopSidebar
         items={items}
         fullName={fullName}
@@ -44,6 +53,8 @@ export function RoleShell({
         <MobileHeader fullName={fullName} subtitle={subtitle} />
 
         <main
+          id="main-content"
+          tabIndex={-1}
           className={cn(
             "mx-auto w-full flex-1 px-4 pt-6 pb-24 sm:px-6 md:pb-10 lg:px-8 lg:py-8",
             containerClassName
@@ -58,6 +69,7 @@ export function RoleShell({
         maxPrimaryTabs={maxPrimaryMobileTabs}
         ariaLabel={navLabel}
       />
-    </div>
+      </div>
+    </ToastProvider>
   );
 }

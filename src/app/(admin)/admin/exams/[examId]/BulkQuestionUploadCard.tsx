@@ -3,11 +3,7 @@
 import { useId, useRef, useState, useTransition } from "react";
 import { Badge, Button, Card } from "@/components/ui";
 import { bulkImportQuestionsAction } from "@/lib/admin/exams-actions";
-import {
-  downloadQuestionsTemplate,
-  parseAndValidateQuestionsFile,
-  type BulkParseResult,
-} from "@/lib/exams/bulk-parser";
+import type { BulkParseResult } from "@/lib/exams/bulk-parser";
 
 export function BulkQuestionUploadCard({
   examId,
@@ -42,11 +38,21 @@ export function BulkQuestionUploadCard({
     setIsParsing(true);
 
     try {
+      const { parseAndValidateQuestionsFile } = await import(
+        "@/lib/exams/bulk-parser"
+      );
       const result = await parseAndValidateQuestionsFile(file);
       setParseResult(result);
     } finally {
       setIsParsing(false);
     }
+  }
+
+  async function handleDownloadTemplate() {
+    const { downloadQuestionsTemplate } = await import(
+      "@/lib/exams/bulk-parser"
+    );
+    downloadQuestionsTemplate();
   }
 
   function handleClearSelection() {
@@ -110,7 +116,7 @@ export function BulkQuestionUploadCard({
         <Button
           type="button"
           variant="secondary"
-          onClick={downloadQuestionsTemplate}
+          onClick={() => void handleDownloadTemplate()}
         >
           Download template
         </Button>

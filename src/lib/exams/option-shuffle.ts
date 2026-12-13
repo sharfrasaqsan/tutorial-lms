@@ -83,13 +83,16 @@ export function buildShuffledOptions(
 
   for (let i = pool.length - 1; i > 0; i -= 1) {
     const j = Math.floor(nextRandom() * (i + 1));
-    const temp = pool[i];
-    pool[i] = pool[j];
-    pool[j] = temp;
+    const itemI = pool[i];
+    const itemJ = pool[j];
+    if (itemI && itemJ) {
+      pool[i] = itemJ;
+      pool[j] = itemI;
+    }
   }
 
   return pool.map((entry, index) => ({
-    displayLetter: DISPLAY_LETTERS[index],
+    displayLetter: DISPLAY_LETTERS[index] ?? "A",
     originalKey: entry.originalKey,
     text: entry.text,
   }));

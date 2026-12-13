@@ -48,6 +48,7 @@ export function MarksProgressChart({
 
   const firstItem = chronological[0];
   const lastItem = chronological[chronological.length - 1];
+  if (!firstItem || !lastItem) return null;
 
   return (
     <Card>

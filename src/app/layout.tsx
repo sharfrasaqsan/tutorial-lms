@@ -1,4 +1,4 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { Bricolage_Grotesque, Inter } from "next/font/google";
 import "./globals.css";
 
@@ -17,6 +17,14 @@ const inter = Inter({
 export const metadata: Metadata = {
   title: "Tutorial College LMS",
   description: "Class notes, scheduled MCQ exams, and marks tracking.",
+  robots: {
+    index: false,
+    follow: false,
+  },
+};
+
+export const viewport: Viewport = {
+  themeColor: "#C23B1E",
 };
 
 export default function RootLayout({

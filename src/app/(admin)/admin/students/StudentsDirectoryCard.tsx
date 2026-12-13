@@ -1,7 +1,8 @@
 "use client";
 
-import { useId, useMemo, useState } from "react";
+import { useId, useMemo } from "react";
 import Link from "next/link";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { NavIcon } from "@/components/layout/NavIcons";
 import { Badge, Card, EmptyState, Input } from "@/components/ui";
 import type { ClassOption } from "./CreateStudentCard";
@@ -25,9 +26,28 @@ export function StudentsDirectoryCard({
   students: StudentDirectoryRow[];
   classes: ClassOption[];
 }) {
-  const [search, setSearch] = useState("");
-  const [classFilter, setClassFilter] = useState("all");
+  const router = useRouter();
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
+  const search = searchParams.get("q") ?? "";
+  const classFilter = searchParams.get("classId") ?? "all";
   const selectId = useId();
+
+  function updateFilterParams(nextQ: string, nextClassId: string) {
+    const params = new URLSearchParams(searchParams.toString());
+    if (nextQ.trim()) {
+      params.set("q", nextQ);
+    } else {
+      params.delete("q");
+    }
+    if (nextClassId !== "all") {
+      params.set("classId", nextClassId);
+    } else {
+      params.delete("classId");
+    }
+    const qs = params.toString();
+    router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
+  }
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -65,7 +85,7 @@ export function StudentsDirectoryCard({
             label="Search students"
             placeholder="Name or Student ID (S26-001)"
             value={search}
-            onChange={(e) => setSearch(e.target.value)}
+            onChange={(e) => updateFilterParams(e.target.value, classFilter)}
           />
 
           <div className="flex flex-col gap-1.5">
@@ -75,7 +95,7 @@ export function StudentsDirectoryCard({
             <select
               id={selectId}
               value={classFilter}
-              onChange={(e) => setClassFilter(e.target.value)}
+              onChange={(e) => updateFilterParams(search, e.target.value)}
               className="min-h-[44px] w-full rounded-[10px] border border-line bg-white px-3.5 py-2.5 text-base text-ink focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/25"
             >
               <option value="all">All classes ({students.length})</option>
@@ -97,6 +117,13 @@ export function StudentsDirectoryCard({
           <p className="mt-1 text-sm text-muted">
             Try clearing your search query or selecting a different class filter.
           </p>
+          <button
+            type="button"
+            onClick={() => updateFilterParams("", "all")}
+            className="mt-4 inline-flex min-h-[44px] items-center justify-center rounded-[10px] border border-line bg-white px-4 py-2 text-sm font-medium text-ink hover:bg-bg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+          >
+            Clear filters
+          </button>
         </div>
       ) : (
         <>

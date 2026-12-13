@@ -100,10 +100,10 @@ async function readSpreadsheetRows(
       const buffer = await file.arrayBuffer();
       const workbook = XLSX.read(buffer, { type: "array" });
       const firstSheetName = workbook.SheetNames[0];
-      if (!firstSheetName) {
+      const sheet = firstSheetName ? workbook.Sheets[firstSheetName] : undefined;
+      if (!sheet) {
         return { error: "The Excel workbook contains no sheets." };
       }
-      const sheet = workbook.Sheets[firstSheetName];
       const matrix = XLSX.utils.sheet_to_json<unknown[]>(sheet, {
         header: 1,
         defval: "",

@@ -549,7 +549,9 @@ export async function bulkImportQuestionsAction(
 
   const sanitized: QuestionDraftInput[] = [];
   for (let i = 0; i < rows.length; i += 1) {
-    const validated = validateQuestionPayload(rows[i], `Question ${i + 1}`);
+    const row = rows[i];
+    if (!row) continue;
+    const validated = validateQuestionPayload(row, `Question ${i + 1}`);
     if ("error" in validated) {
       return { ok: false, error: validated.error };
     }

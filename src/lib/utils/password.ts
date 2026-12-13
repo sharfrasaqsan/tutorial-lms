@@ -11,7 +11,8 @@ export function generateReadablePassword(): string {
 
   let chars = "";
   for (let i = 0; i < bytes.length; i += 1) {
-    chars += READABLE_ALPHABET[bytes[i] % READABLE_ALPHABET.length];
+    const byteVal = bytes[i] ?? 0;
+    chars += READABLE_ALPHABET[byteVal % READABLE_ALPHABET.length] ?? "a";
   }
 
   return `${chars.slice(0, 4)}-${chars.slice(4, 8)}`;

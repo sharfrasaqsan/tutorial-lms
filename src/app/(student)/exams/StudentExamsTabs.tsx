@@ -109,6 +109,7 @@ export function StudentExamsTabs({
   ];
 
   const currentTab = tabs.find((t) => t.key === activeTab) ?? tabs[0];
+  if (!currentTab) return null;
 
   return (
     <div className="flex flex-col gap-5">

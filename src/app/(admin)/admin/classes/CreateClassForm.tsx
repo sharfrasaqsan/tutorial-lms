@@ -1,7 +1,7 @@
 "use client";
 
 import { useActionState, useEffect, useState } from "react";
-import { Button, Card, Input } from "@/components/ui";
+import { Button, Card, Input, useToast } from "@/components/ui";
 import {
   createClassAction,
   type ClassActionResult,
@@ -19,14 +19,18 @@ export function CreateClassForm({ defaultYear }: { defaultYear: number }) {
   );
   const [name, setName] = useState("");
   const [academicYear, setAcademicYear] = useState(String(defaultYear));
+  const { showToast } = useToast();
 
   useEffect(() => {
     if (state.ok) {
       // eslint-disable-next-line react-hooks/set-state-in-effect
       setName("");
       setAcademicYear(String(defaultYear));
+      if (state.message) {
+        showToast(state.message, "success");
+      }
     }
-  }, [defaultYear, state]);
+  }, [defaultYear, showToast, state]);
 
   return (
     <Card>

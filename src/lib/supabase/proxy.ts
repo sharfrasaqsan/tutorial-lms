@@ -76,7 +76,13 @@ export async function updateSession(
     if (isLoginRoute) {
       return supabaseResponse;
     }
-    return buildRedirect(request, supabaseResponse, "/login");
+    const intendedPath = `${pathname}${request.nextUrl.search}`;
+    return buildRedirect(
+      request,
+      supabaseResponse,
+      "/login",
+      pathname !== "/" ? { next: intendedPath } : undefined
+    );
   }
 
   const { data: profile, error: profileError } = await supabase

@@ -16,6 +16,36 @@ export interface SignInActionState {
 
 const GENERIC_CREDENTIALS_ERROR = "Incorrect Student ID or password.";
 
+function resolveSafeNextPath(
+  rawNext: FormDataEntryValue | null,
+  role: Profile["role"]
+): string {
+  const fallback = role === "admin" ? "/admin" : "/home";
+  if (typeof rawNext !== "string") return fallback;
+
+  const trimmed = rawNext.trim();
+  if (
+    !trimmed ||
+    !trimmed.startsWith("/") ||
+    trimmed.startsWith("//") ||
+    trimmed.includes("\\") ||
+    trimmed.includes("://")
+  ) {
+    return fallback;
+  }
+
+  const isAdminPath = trimmed === "/admin" || trimmed.startsWith("/admin/");
+  if (role === "admin") {
+    return isAdminPath ? trimmed : fallback;
+  }
+
+  if (trimmed === "/" || trimmed.startsWith("/login") || isAdminPath) {
+    return fallback;
+  }
+
+  return trimmed;
+}
+
 export async function signInAction(
   _prevState: SignInActionState,
   formData: FormData
@@ -77,11 +107,7 @@ export async function signInAction(
     };
   }
 
-  if (profile.role === "admin") {
-    redirect("/admin");
-  }
-
-  redirect("/home");
+  redirect(resolveSafeNextPath(formData.get("next"), profile.role));
 }
 
 export async function signOutAction(): Promise<void> {

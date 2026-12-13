@@ -75,6 +75,15 @@ export function StudentMarksView({
           icon={<NavIcon name="marks" />}
           title="No marks for this class yet"
           description="Select All classes above to view your other results."
+          action={
+            <button
+              type="button"
+              onClick={() => setSelectedClassId("all")}
+              className="inline-flex min-h-[44px] items-center justify-center rounded-[10px] border border-line bg-white px-4 py-2 text-sm font-medium text-ink hover:bg-bg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+            >
+              Show all classes
+            </button>
+          }
         />
       ) : (
         <Card className="overflow-hidden p-0">
