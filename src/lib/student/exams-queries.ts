@@ -1,6 +1,5 @@
 import "server-only";
 import type { McqOption } from "@/lib/exams/status";
-import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
 import { formatColomboDateTime } from "@/lib/utils/datetime";
 
@@ -51,28 +50,24 @@ interface RawAttemptRow {
   shuffle_seed: number;
 }
 
-/**
- * Counts questions per exam ID on the server without ever exposing question
- * text, options, or direct SELECT on `public.questions` to students.
- */
 async function countQuestionsForExamIds(
+  supabase: Awaited<ReturnType<typeof createClient>>,
   examIds: string[]
 ): Promise<Map<string, number>> {
   const counts = new Map<string, number>();
   if (examIds.length === 0) return counts;
 
-  const admin = createAdminClient();
-  const { data, error } = await admin
-    .from("questions")
-    .select("exam_id")
-    .in("exam_id", examIds);
+  const { data, error } = await supabase.rpc(
+    "get_published_exam_question_counts",
+    { p_exam_ids: examIds }
+  );
 
   if (error || !data) {
     return counts;
   }
 
-  for (const row of data as Array<{ exam_id: string }>) {
-    counts.set(row.exam_id, (counts.get(row.exam_id) ?? 0) + 1);
+  for (const row of data as Array<{ exam_id: string; question_count: number }>) {
+    counts.set(row.exam_id, row.question_count);
   }
 
   return counts;
@@ -139,6 +134,7 @@ export async function fetchStudentExamsSections(): Promise<{
   }
 
   const questionCounts = await countQuestionsForExamIds(
+    supabase,
     rawExams.map((e) => e.id)
   );
 
@@ -302,7 +298,7 @@ export async function fetchExamStartConfirmationData(examId: string): Promise<
     };
   }
 
-  const counts = await countQuestionsForExamIds([exam.id]);
+  const counts = await countQuestionsForExamIds(supabase, [exam.id]);
   const questionCount = counts.get(exam.id) ?? 0;
 
   return {

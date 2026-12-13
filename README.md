@@ -26,6 +26,11 @@ Run the SQL files in order inside the **Supabase Dashboard -> SQL Editor** (past
 3. `supabase/migrations/20261213000003_exam_rpcs.sql` — Creates `calc_percentage(correct_count, total_questions)`, the `attempt_results` view (`security_invoker = true`), and the seven exam RPC functions (`start_attempt`, `get_attempt_questions`, `save_answer`, `submit_attempt`, `finalize_expired_attempts`, `get_attempt_review`, `reopen_attempt`).
 4. `supabase/migrations/20261213000004_notes_storage.sql` — Creates the private `notes` Supabase Storage bucket (`public = false`, `file_size_limit = 10485760` / 10 MB, `allowed_mime_types = ['application/pdf']`) and configures `storage.objects` RLS policies.
 5. `supabase/migrations/20261213000005_admin_exam_questions_rpc.sql` — Creates transactional admin RPCs (`admin_save_exam_question`, `admin_delete_exam_question`, `admin_import_exam_questions`) so `questions` and `question_keys` are always written or replaced atomically in a single Postgres transaction while enforcing draft/no-attempt locks.
+6. `supabase/migrations/20261213000006_student_exam_question_counts_rpc.sql` — Creates `get_published_exam_question_counts(uuid[])` (`SECURITY DEFINER`) so enrolled students can read question counts for published exams without direct `SELECT` on `public.questions` or using the service-role key.
+
+For end-to-end verification, see [docs/TESTING.md](docs/TESTING.md) and the transactional RLS/RPC proof script at `supabase/tests/rls_and_rpc_security_tests.sql`.
+
+For production setup on Vercel + Supabase, see [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
 
 ---
 
@@ -89,6 +94,13 @@ This creates (or locates) the confirmed Supabase Auth user and upserts the `prof
 - Because Supabase Auth requires an email address, the server derives a synthetic email `<lowercase-student-code>@students.invalid` (for example `s26-001@students.invalid`). Students never see or enter this synthetic email.
 - Inputs containing `@` are treated as the owner's real email address.
 - Inactive accounts (`is_active = false`) are immediately signed out on login and on protected route requests.
+
+### Login Rate Limiting & Lockout
+
+- **What Supabase provides**: Built-in IP-based rate limits on Auth endpoints (configurable in **Supabase Dashboard -> Authentication -> Rate Limits**).
+- **Important Server Action caveat**: Because `signInAction` runs on the Next.js server, Supabase Auth sees the **server's IP** (not each student's browser IP). A school computer lab or serverless deployment shares that IP, so Supabase's IP limit alone cannot isolate individual brute-force attempts.
+- **What the app adds (`src/lib/auth/rate-limit.ts`)**: Per-identifier sliding-window throttling (5 failed attempts within 15 minutes temporarily locks that Student ID / email for 15 minutes, cleared on successful login).
+- **What is still missing for multi-instance production**: The current limiter uses in-memory per-instance state. On multi-instance serverless hosting (e.g. Vercel with multiple warm lambdas), replace the `Map` in `src/lib/auth/rate-limit.ts` with a shared store such as Upstash Redis or a Postgres `login_attempts` table, and optionally add CAPTCHA (Turnstile) if public abuse becomes a concern.
 
 ### How to Create Students
 

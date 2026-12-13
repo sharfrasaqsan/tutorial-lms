@@ -3,6 +3,11 @@
 import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { resolveLoginEmail } from "./identifier";
+import {
+  checkLoginRateLimit,
+  clearLoginFailures,
+  recordLoginFailure,
+} from "./rate-limit";
 import type { Profile } from "./session";
 
 export interface SignInActionState {
@@ -31,6 +36,14 @@ export async function signInAction(
   }
 
   const email = resolveLoginEmail(identifier);
+
+  const rateLimit = checkLoginRateLimit(email);
+  if (!rateLimit.allowed) {
+    return {
+      error: `Too many failed sign-in attempts. Try again in ${rateLimit.retryAfterMinutes} ${rateLimit.retryAfterMinutes === 1 ? "minute" : "minutes"}.`,
+    };
+  }
+
   const supabase = await createClient();
 
   const { data: authData, error: authError } =
@@ -40,8 +53,11 @@ export async function signInAction(
     });
 
   if (authError || !authData.user) {
+    recordLoginFailure(email);
     return { error: GENERIC_CREDENTIALS_ERROR };
   }
+
+  clearLoginFailures(email);
 
   const { data: profile, error: profileError } = await supabase
     .from("profiles")
