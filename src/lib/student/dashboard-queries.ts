@@ -1,6 +1,10 @@
 import "server-only";
 import { createClient } from "@/lib/supabase/server";
-import { formatColomboDate, formatColomboDateTime, formatDateOnly } from "@/lib/utils/datetime";
+import {
+  formatColomboDate,
+  formatColomboDateTime,
+  formatDateOnly,
+} from "@/lib/utils/datetime";
 import { formatFileSize } from "@/lib/utils/format";
 
 export interface StudentClassRef {
@@ -60,77 +64,19 @@ interface RawSubmittedOrActiveAttempt {
   } | null;
 }
 
-/**
- * Fetches all completed online MCQ results and paper-exam marks for the
- * currently authenticated student using strictly the cookie-authenticated
- * Supabase client (enforced by Postgres RLS).
- */
-export async function fetchStudentMarksAndClasses(): Promise<{
-  classes: StudentClassRef[];
-  marks: StudentMarkListItem[];
-}> {
-  const supabase = await createClient();
+interface RawPaperMarkRow {
+  id: string;
+  class_id: string;
+  title: string;
+  exam_date: string;
+  marks: number | string;
+  classes: { id: string; name: string; academic_year: number } | null;
+}
 
-  const [classesRes, attemptsRes, paperRes] = await Promise.all([
-    supabase
-      .from("classes")
-      .select("id, name, academic_year")
-      .order("academic_year", { ascending: false })
-      .order("name", { ascending: true }),
-    supabase
-      .from("attempts")
-      .select(
-        "id, exam_id, deadline_at, submitted_at, correct_count, total_questions, exams(id, class_id, title, classes(id, name, academic_year))"
-      ),
-    supabase
-      .from("paper_marks")
-      .select("id, class_id, title, exam_date, marks, classes(id, name, academic_year)"),
-  ]);
-
-  if (classesRes.error || attemptsRes.error || paperRes.error) {
-    throw new Error("Failed to load student marks.");
-  }
-
-  let rawAttempts = (attemptsRes.data ??
-    []) as unknown as RawSubmittedOrActiveAttempt[];
-  const nowMs = Date.now();
-
-  // Lazily finalize any expired unsubmitted attempts before reading scores
-  const expiredExamIds = Array.from(
-    new Set(
-      rawAttempts
-        .filter(
-          (a) =>
-            a.submitted_at === null &&
-            new Date(a.deadline_at).getTime() <= nowMs
-        )
-        .map((a) => a.exam_id)
-    )
-  );
-
-  if (expiredExamIds.length > 0) {
-    await Promise.all(
-      expiredExamIds.map((examId) =>
-        supabase.rpc("finalize_expired_attempts", { p_exam_id: examId })
-      )
-    );
-    const refreshed = await supabase
-      .from("attempts")
-      .select(
-        "id, exam_id, deadline_at, submitted_at, correct_count, total_questions, exams(id, class_id, title, classes(id, name, academic_year))"
-      );
-    if (!refreshed.error && refreshed.data) {
-      rawAttempts =
-        refreshed.data as unknown as RawSubmittedOrActiveAttempt[];
-    }
-  }
-
-  const classes: StudentClassRef[] = (classesRes.data ?? []).map((c) => ({
-    id: c.id,
-    name: c.name,
-    academicYear: c.academic_year,
-  }));
-
+function buildCombinedMarksList(
+  rawAttempts: RawSubmittedOrActiveAttempt[],
+  rawPapers: RawPaperMarkRow[]
+): StudentMarkListItem[] {
   const marks: StudentMarkListItem[] = [];
 
   for (const a of rawAttempts) {
@@ -157,15 +103,6 @@ export async function fetchStudentMarksAndClasses(): Promise<{
     });
   }
 
-  const rawPapers = (paperRes.data ?? []) as unknown as Array<{
-    id: string;
-    class_id: string;
-    title: string;
-    exam_date: string;
-    marks: number | string;
-    classes: { id: string; name: string; academic_year: number } | null;
-  }>;
-
   for (const p of rawPapers) {
     const numericMark = Math.round(Number(p.marks) * 10) / 10;
     const formattedDate = formatDateOnly(p.exam_date);
@@ -188,10 +125,105 @@ export async function fetchStudentMarksAndClasses(): Promise<{
   }
 
   marks.sort((a, b) => b.sortDateMs - a.sortDateMs);
+  return marks;
+}
+
+async function finalizeAndRefreshAttemptsIfExpired(
+  supabase: Awaited<ReturnType<typeof createClient>>,
+  rawAttempts: RawSubmittedOrActiveAttempt[],
+  nowMs: number
+): Promise<RawSubmittedOrActiveAttempt[]> {
+  const expiredExamIds = Array.from(
+    new Set(
+      rawAttempts
+        .filter(
+          (a) =>
+            a.submitted_at === null &&
+            new Date(a.deadline_at).getTime() <= nowMs
+        )
+        .map((a) => a.exam_id)
+    )
+  );
+
+  if (expiredExamIds.length === 0) {
+    return rawAttempts;
+  }
+
+  await Promise.all(
+    expiredExamIds.map((examId) =>
+      supabase.rpc("finalize_expired_attempts", { p_exam_id: examId })
+    )
+  );
+
+  const refreshed = await supabase
+    .from("attempts")
+    .select(
+      "id, exam_id, deadline_at, submitted_at, correct_count, total_questions, exams(id, class_id, title, classes(id, name, academic_year))"
+    );
+
+  if (!refreshed.error && refreshed.data) {
+    return refreshed.data as unknown as RawSubmittedOrActiveAttempt[];
+  }
+
+  return rawAttempts;
+}
+
+/**
+ * Fetches all completed online MCQ results and paper-exam marks for the
+ * currently authenticated student using strictly the cookie-authenticated
+ * Supabase client (enforced by Postgres RLS).
+ */
+export async function fetchStudentMarksAndClasses(): Promise<{
+  classes: StudentClassRef[];
+  marks: StudentMarkListItem[];
+}> {
+  const supabase = await createClient();
+
+  const [classesRes, attemptsRes, paperRes] = await Promise.all([
+    supabase
+      .from("classes")
+      .select("id, name, academic_year")
+      .order("academic_year", { ascending: false })
+      .order("name", { ascending: true }),
+    supabase
+      .from("attempts")
+      .select(
+        "id, exam_id, deadline_at, submitted_at, correct_count, total_questions, exams(id, class_id, title, classes(id, name, academic_year))"
+      ),
+    supabase
+      .from("paper_marks")
+      .select(
+        "id, class_id, title, exam_date, marks, classes(id, name, academic_year)"
+      ),
+  ]);
+
+  if (classesRes.error || attemptsRes.error || paperRes.error) {
+    throw new Error("Failed to load student marks.");
+  }
+
+  const rawAttempts = await finalizeAndRefreshAttemptsIfExpired(
+    supabase,
+    (attemptsRes.data ?? []) as unknown as RawSubmittedOrActiveAttempt[],
+    Date.now()
+  );
+
+  const classes: StudentClassRef[] = (classesRes.data ?? []).map((c) => ({
+    id: c.id,
+    name: c.name,
+    academicYear: c.academic_year,
+  }));
+
+  const marks = buildCombinedMarksList(
+    rawAttempts,
+    (paperRes.data ?? []) as unknown as RawPaperMarkRow[]
+  );
 
   return { classes, marks };
 }
 
+/**
+ * Single parallel batch for /home (no duplicate attempts query).
+ */
 export async function fetchStudentHomeData(): Promise<{
   nextExam: StudentNextExamItem | null;
   latestMarks: StudentMarkListItem[];
@@ -199,7 +231,7 @@ export async function fetchStudentHomeData(): Promise<{
 }> {
   const supabase = await createClient();
 
-  const [examsRes, attemptsRes, notesRes, marksData] = await Promise.all([
+  const [examsRes, attemptsRes, paperRes, notesRes] = await Promise.all([
     supabase
       .from("exams")
       .select(
@@ -209,32 +241,42 @@ export async function fetchStudentHomeData(): Promise<{
       .order("opens_at", { ascending: true }),
     supabase
       .from("attempts")
-      .select("id, exam_id, deadline_at, submitted_at"),
+      .select(
+        "id, exam_id, deadline_at, submitted_at, correct_count, total_questions, exams(id, class_id, title, classes(id, name, academic_year))"
+      ),
+    supabase
+      .from("paper_marks")
+      .select(
+        "id, class_id, title, exam_date, marks, classes(id, name, academic_year)"
+      )
+      .order("exam_date", { ascending: false })
+      .limit(3),
     // Exclude file_path so storage paths are never sent to the browser
     supabase
       .from("notes")
       .select("id, title, file_size, created_at, classes(name)")
       .order("created_at", { ascending: false })
       .limit(3),
-    fetchStudentMarksAndClasses(),
   ]);
 
-  if (examsRes.error || attemptsRes.error || notesRes.error) {
+  if (
+    examsRes.error ||
+    attemptsRes.error ||
+    paperRes.error ||
+    notesRes.error
+  ) {
     throw new Error("Failed to load student home dashboard.");
   }
 
   const nowMs = Date.now();
-  const attemptByExam = new Map<
-    string,
-    { id: string; deadline_at: string; submitted_at: string | null }
-  >();
+  const rawAttempts = await finalizeAndRefreshAttemptsIfExpired(
+    supabase,
+    (attemptsRes.data ?? []) as unknown as RawSubmittedOrActiveAttempt[],
+    nowMs
+  );
 
-  for (const a of (attemptsRes.data ?? []) as Array<{
-    id: string;
-    exam_id: string;
-    deadline_at: string;
-    submitted_at: string | null;
-  }>) {
+  const attemptByExam = new Map<string, RawSubmittedOrActiveAttempt>();
+  for (const a of rawAttempts) {
     attemptByExam.set(a.exam_id, a);
   }
 
@@ -321,6 +363,11 @@ export async function fetchStudentHomeData(): Promise<{
   candidates.sort((a, b) => a.priority - b.priority || a.sortMs - b.sortMs);
   const nextExam = candidates[0]?.item ?? null;
 
+  const latestMarks = buildCombinedMarksList(
+    rawAttempts,
+    (paperRes.data ?? []) as unknown as RawPaperMarkRow[]
+  ).slice(0, 3);
+
   const rawNotes = (notesRes.data ?? []) as unknown as Array<{
     id: string;
     title: string;
@@ -339,7 +386,7 @@ export async function fetchStudentHomeData(): Promise<{
 
   return {
     nextExam,
-    latestMarks: marksData.marks.slice(0, 3),
+    latestMarks,
     recentNotes,
   };
 }

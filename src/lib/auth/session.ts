@@ -1,4 +1,5 @@
 import "server-only";
+import { cache } from "react";
 import { redirect } from "next/navigation";
 import { connection } from "next/server";
 import { createClient } from "@/lib/supabase/server";
@@ -14,22 +15,26 @@ export interface Profile {
   created_at: string;
 }
 
-export async function getCurrentProfile(): Promise<Profile | null> {
+/**
+ * Cached per-request via React.cache() and uses JWT signature verification
+ * (`getClaims()`) so Layout, Page, and nested Server Components share one
+ * profile lookup with zero redundant Auth server round-trips.
+ */
+export const getCurrentProfile = cache(async (): Promise<Profile | null> => {
   await connection();
   const supabase = await createClient();
-  const {
-    data: { user },
-    error: userError,
-  } = await supabase.auth.getUser();
+  const { data: claimsData, error: claimsError } =
+    await supabase.auth.getClaims();
 
-  if (userError || !user) {
+  const userId = claimsData?.claims?.sub;
+  if (claimsError || !userId) {
     return null;
   }
 
   const { data: profile, error: profileError } = await supabase
     .from("profiles")
     .select("id, role, full_name, student_code, is_active, created_at")
-    .eq("id", user.id)
+    .eq("id", userId)
     .maybeSingle<Profile>();
 
   if (profileError || !profile) {
@@ -37,7 +42,7 @@ export async function getCurrentProfile(): Promise<Profile | null> {
   }
 
   return profile;
-}
+});
 
 export async function requireAdmin(): Promise<Profile> {
   const profile = await getCurrentProfile();

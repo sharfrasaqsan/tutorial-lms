@@ -5,7 +5,7 @@ import { getCurrentProfile, requireAdmin } from "@/lib/auth/session";
 import { createClient } from "@/lib/supabase/server";
 import { isValidUuid } from "@/lib/utils/uuid";
 
-export const MAX_NOTE_PDF_BYTES = 10 * 1024 * 1024; // 10 MB
+const MAX_NOTE_PDF_BYTES = 10 * 1024 * 1024; // 10 MB
 const NOTES_BUCKET = "notes";
 const SIGNED_URL_EXPIRY_SECONDS = 300; // 5 minutes
 

@@ -86,6 +86,7 @@ export interface StudentCombinedMarkRow {
 }
 
 export async function fetchAdminMarksOverviewData(
+  activeTab: "online" | "paper",
   requestedExamId?: string
 ): Promise<{
   exams: ExamOptionSummary[];
@@ -97,31 +98,144 @@ export async function fetchAdminMarksOverviewData(
 }> {
   const supabase = await createClient();
 
-  const [examsRes, classesRes, paperMarksRes] = await Promise.all([
-    supabase
-      .from("exams")
-      .select(
-        "id, class_id, title, opens_at, closes_at, is_published, classes(name, academic_year)"
-      )
-      .order("opens_at", { ascending: false }),
-    supabase
-      .from("classes")
-      .select(
-        "id, name, academic_year, enrollments(profiles(id, full_name, student_code, is_active))"
-      )
-      .order("academic_year", { ascending: false })
-      .order("name", { ascending: true }),
-    supabase
-      .from("paper_marks")
-      .select(
-        "id, student_id, class_id, title, exam_date, marks, classes(name, academic_year), profiles(full_name, student_code)"
-      )
-      .order("exam_date", { ascending: false })
-      .order("created_at", { ascending: false }),
-  ]);
+  // Only load the data needed for the active tab
+  if (activeTab === "paper") {
+    const [classesRes, paperMarksRes] = await Promise.all([
+      supabase
+        .from("classes")
+        .select(
+          "id, name, academic_year, enrollments(profiles(id, full_name, student_code, is_active))"
+        )
+        .order("academic_year", { ascending: false })
+        .order("name", { ascending: true }),
+      supabase
+        .from("paper_marks")
+        .select(
+          "id, student_id, class_id, title, exam_date, marks, classes(name, academic_year), profiles(full_name, student_code)"
+        )
+        .order("exam_date", { ascending: false })
+        .order("created_at", { ascending: false }),
+    ]);
 
-  if (examsRes.error || classesRes.error || paperMarksRes.error) {
-    throw new Error("Failed to load marks data.");
+    if (classesRes.error || paperMarksRes.error) {
+      throw new Error("Failed to load paper marks data.");
+    }
+
+    const rawClasses = (classesRes.data ?? []) as unknown as Array<{
+      id: string;
+      name: string;
+      academic_year: number;
+      enrollments: Array<{
+        profiles: {
+          id: string;
+          full_name: string;
+          student_code: string | null;
+          is_active: boolean;
+        } | null;
+      }> | null;
+    }>;
+
+    const classesWithStudents: PaperClassWithStudents[] = rawClasses.map(
+      (cls) => {
+        const students = (cls.enrollments ?? [])
+          .map((en) => en.profiles)
+          .filter(
+            (
+              p
+            ): p is {
+              id: string;
+              full_name: string;
+              student_code: string | null;
+              is_active: boolean;
+            } => p !== null && p.is_active
+          )
+          .map((p) => ({
+            id: p.id,
+            fullName: p.full_name,
+            studentCode: p.student_code ?? "—",
+          }))
+          .sort((a, b) => a.studentCode.localeCompare(b.studentCode));
+
+        return {
+          id: cls.id,
+          name: cls.name,
+          academicYear: cls.academic_year,
+          students,
+        };
+      }
+    );
+
+    const rawPaperRows = (paperMarksRes.data ?? []) as unknown as Array<{
+      id: string;
+      student_id: string;
+      class_id: string;
+      title: string;
+      exam_date: string;
+      marks: number | string;
+      classes: { name: string; academic_year: number } | null;
+      profiles: { full_name: string; student_code: string | null } | null;
+    }>;
+
+    const groupMap = new Map<string, PaperExamGroup>();
+    for (const row of rawPaperRows) {
+      const key = `${row.class_id}::${row.exam_date}::${row.title}`;
+      let group = groupMap.get(key);
+      if (!group) {
+        group = {
+          groupKey: key,
+          classId: row.class_id,
+          className: row.classes?.name ?? "Class",
+          academicYear: row.classes?.academic_year ?? 0,
+          title: row.title,
+          examDate: row.exam_date,
+          examDateLabel: formatDateOnly(row.exam_date),
+          averageLabel: "—",
+          entries: [],
+        };
+        groupMap.set(key, group);
+      }
+
+      group.entries.push({
+        markId: row.id,
+        studentId: row.student_id,
+        fullName: row.profiles?.full_name ?? "Student",
+        studentCode: row.profiles?.student_code ?? "—",
+        marks: Number(row.marks),
+      });
+    }
+
+    const paperGroups = Array.from(groupMap.values()).map((group) => {
+      group.entries.sort((a, b) => a.studentCode.localeCompare(b.studentCode));
+      const avg =
+        group.entries.length > 0
+          ? group.entries.reduce((acc, e) => acc + e.marks, 0) /
+            group.entries.length
+          : 0;
+      return {
+        ...group,
+        averageLabel: `${avg.toFixed(1)}%`,
+      };
+    });
+
+    return {
+      exams: [],
+      selectedExam: null,
+      onlineRows: [],
+      onlineStats: null,
+      classesWithStudents,
+      paperGroups,
+    };
+  }
+
+  const examsRes = await supabase
+    .from("exams")
+    .select(
+      "id, class_id, title, opens_at, closes_at, is_published, classes(name, academic_year)"
+    )
+    .order("opens_at", { ascending: false });
+
+  if (examsRes.error) {
+    throw new Error("Failed to load exams.");
   }
 
   const rawExams = (examsRes.data ?? []) as unknown as Array<{
@@ -321,107 +435,13 @@ export async function fetchAdminMarksOverviewData(
     }
   }
 
-  const rawClasses = (classesRes.data ?? []) as unknown as Array<{
-    id: string;
-    name: string;
-    academic_year: number;
-    enrollments: Array<{
-      profiles: {
-        id: string;
-        full_name: string;
-        student_code: string | null;
-        is_active: boolean;
-      } | null;
-    }> | null;
-  }>;
-
-  const classesWithStudents: PaperClassWithStudents[] = rawClasses.map((cls) => {
-    const students = (cls.enrollments ?? [])
-      .map((en) => en.profiles)
-      .filter(
-        (
-          p
-        ): p is {
-          id: string;
-          full_name: string;
-          student_code: string | null;
-          is_active: boolean;
-        } => p !== null && p.is_active
-      )
-      .map((p) => ({
-        id: p.id,
-        fullName: p.full_name,
-        studentCode: p.student_code ?? "—",
-      }))
-      .sort((a, b) => a.studentCode.localeCompare(b.studentCode));
-
-    return {
-      id: cls.id,
-      name: cls.name,
-      academicYear: cls.academic_year,
-      students,
-    };
-  });
-
-  const rawPaperRows = (paperMarksRes.data ?? []) as unknown as Array<{
-    id: string;
-    student_id: string;
-    class_id: string;
-    title: string;
-    exam_date: string;
-    marks: number | string;
-    classes: { name: string; academic_year: number } | null;
-    profiles: { full_name: string; student_code: string | null } | null;
-  }>;
-
-  const groupMap = new Map<string, PaperExamGroup>();
-  for (const row of rawPaperRows) {
-    const key = `${row.class_id}::${row.exam_date}::${row.title}`;
-    let group = groupMap.get(key);
-    if (!group) {
-      group = {
-        groupKey: key,
-        classId: row.class_id,
-        className: row.classes?.name ?? "Class",
-        academicYear: row.classes?.academic_year ?? 0,
-        title: row.title,
-        examDate: row.exam_date,
-        examDateLabel: formatDateOnly(row.exam_date),
-        averageLabel: "—",
-        entries: [],
-      };
-      groupMap.set(key, group);
-    }
-
-    group.entries.push({
-      markId: row.id,
-      studentId: row.student_id,
-      fullName: row.profiles?.full_name ?? "Student",
-      studentCode: row.profiles?.student_code ?? "—",
-      marks: Number(row.marks),
-    });
-  }
-
-  const paperGroups = Array.from(groupMap.values()).map((group) => {
-    group.entries.sort((a, b) => a.studentCode.localeCompare(b.studentCode));
-    const avg =
-      group.entries.length > 0
-        ? group.entries.reduce((acc, e) => acc + e.marks, 0) /
-          group.entries.length
-        : 0;
-    return {
-      ...group,
-      averageLabel: `${avg.toFixed(1)}%`,
-    };
-  });
-
   return {
     exams,
     selectedExam,
     onlineRows,
     onlineStats,
-    classesWithStudents,
-    paperGroups,
+    classesWithStudents: [],
+    paperGroups: [],
   };
 }
 

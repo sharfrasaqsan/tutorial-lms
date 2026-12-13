@@ -2,19 +2,15 @@ import { Suspense } from "react";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { Badge, PageHeader, Spinner } from "@/components/ui";
+import { Badge, ListSkeleton, PageHeader } from "@/components/ui";
+import { fetchStudentCombinedMarksForAdmin } from "@/lib/admin/marks-queries";
 import { requireAdmin } from "@/lib/auth/session";
 import { COLLEGE_NAME } from "@/lib/constants";
-import { fetchStudentCombinedMarksForAdmin } from "@/lib/admin/marks-queries";
 import { createClient } from "@/lib/supabase/server";
 import { formatColomboDate } from "@/lib/utils/datetime";
 import { isValidUuid } from "@/lib/utils/uuid";
 import type { ClassOption } from "../CreateStudentCard";
-import { StudentEnrollmentsCard } from "./StudentEnrollmentsCard";
-import { StudentMarksHistoryCard } from "./StudentMarksHistoryCard";
-import { StudentPasswordResetCard } from "./StudentPasswordResetCard";
-import { StudentProfileNameCard } from "./StudentProfileNameCard";
-import { StudentStatusCard } from "./StudentStatusCard";
+import { StudentManageTabs } from "./StudentManageTabs";
 
 export const metadata: Metadata = {
   title: `Student Details — ${COLLEGE_NAME}`,
@@ -87,7 +83,10 @@ async function StudentDetailContent({
   const enrolledClasses: ClassOption[] = rawEnrollments
     .map((en) => en.classes)
     .filter((cls): cls is ClassOption => cls !== null)
-    .sort((a, b) => b.academic_year - a.academic_year || a.name.localeCompare(b.name));
+    .sort(
+      (a, b) =>
+        b.academic_year - a.academic_year || a.name.localeCompare(b.name)
+    );
 
   const enrolledIds = new Set(enrolledClasses.map((c) => c.id));
   const availableClasses: ClassOption[] = (allClassesRes.data ?? []).filter(
@@ -116,26 +115,15 @@ async function StudentDetailContent({
         />
       </div>
 
-      <StudentProfileNameCard
+      <StudentManageTabs
         studentId={student.id}
-        initialFullName={student.full_name}
+        fullName={student.full_name}
         studentCode={student.student_code ?? "—"}
+        isActive={student.is_active}
         createdDateLabel={formatColomboDate(student.created_at)}
-      />
-
-      <StudentEnrollmentsCard
-        studentId={student.id}
         enrolledClasses={enrolledClasses}
         availableClasses={availableClasses}
-      />
-
-      <StudentMarksHistoryCard marks={combinedMarks} />
-
-      <StudentPasswordResetCard studentId={student.id} />
-
-      <StudentStatusCard
-        studentId={student.id}
-        isActive={student.is_active}
+        marks={combinedMarks}
       />
     </div>
   );
@@ -148,11 +136,7 @@ export default function AdminStudentDetailPage({
 }) {
   return (
     <Suspense
-      fallback={
-        <div className="flex min-h-[40vh] items-center justify-center text-teal">
-          <Spinner size="md" label="Loading student details" />
-        </div>
-      }
+      fallback={<ListSkeleton rows={3} label="Loading student details" />}
     >
       <StudentDetailContent params={params} />
     </Suspense>

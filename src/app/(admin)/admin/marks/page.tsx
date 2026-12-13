@@ -23,7 +23,7 @@ async function AdminMarksContent({
   const requestedExamId =
     params.examId && isValidUuid(params.examId) ? params.examId : undefined;
 
-  const data = await fetchAdminMarksOverviewData(requestedExamId);
+  const data = await fetchAdminMarksOverviewData(activeTab, requestedExamId);
   const defaultDate = getCurrentColomboDateInput();
 
   return (

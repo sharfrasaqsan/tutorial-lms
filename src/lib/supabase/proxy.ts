@@ -63,16 +63,15 @@ export async function updateSession(
     },
   });
 
-  const {
-    data: { user },
-    error: userError,
-  } = await supabase.auth.getUser();
+  const { data: claimsData, error: claimsError } =
+    await supabase.auth.getClaims();
 
+  const userId = claimsData?.claims?.sub;
   const { pathname } = request.nextUrl;
   const isLoginRoute = pathname === "/login";
   const isAdminRoute = pathname === "/admin" || pathname.startsWith("/admin/");
 
-  if (userError || !user) {
+  if (claimsError || !userId) {
     if (isLoginRoute) {
       return supabaseResponse;
     }
@@ -88,7 +87,7 @@ export async function updateSession(
   const { data: profile, error: profileError } = await supabase
     .from("profiles")
     .select("role, is_active")
-    .eq("id", user.id)
+    .eq("id", userId)
     .maybeSingle<{ role: "admin" | "student"; is_active: boolean }>();
 
   if (profileError || !profile || !profile.is_active) {
