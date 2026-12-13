@@ -1,0 +1,608 @@
+import "server-only";
+import type { McqOption } from "@/lib/exams/status";
+import { createAdminClient } from "@/lib/supabase/admin";
+import { createClient } from "@/lib/supabase/server";
+import { formatColomboDateTime } from "@/lib/utils/datetime";
+
+export type StudentExamActionKind =
+  | "upcoming"
+  | "start"
+  | "continue"
+  | "result"
+  | "missed";
+
+export interface StudentExamCardItem {
+  id: string;
+  title: string;
+  className: string;
+  academicYear: number;
+  opensAtIso: string;
+  closesAtIso: string;
+  opensLabel: string;
+  closesLabel: string;
+  durationMinutes: number;
+  questionCount: number;
+  actionKind: StudentExamActionKind;
+  attemptId: string | null;
+}
+
+interface RawPublishedExamRow {
+  id: string;
+  class_id: string;
+  title: string;
+  opens_at: string;
+  closes_at: string;
+  duration_minutes: number;
+  classes: {
+    id: string;
+    name: string;
+    academic_year: number;
+  } | null;
+}
+
+interface RawAttemptRow {
+  id: string;
+  exam_id: string;
+  started_at: string;
+  deadline_at: string;
+  submitted_at: string | null;
+  correct_count: number | null;
+  total_questions: number | null;
+  shuffle_seed: number;
+}
+
+/**
+ * Counts questions per exam ID on the server without ever exposing question
+ * text, options, or direct SELECT on `public.questions` to students.
+ */
+async function countQuestionsForExamIds(
+  examIds: string[]
+): Promise<Map<string, number>> {
+  const counts = new Map<string, number>();
+  if (examIds.length === 0) return counts;
+
+  const admin = createAdminClient();
+  const { data, error } = await admin
+    .from("questions")
+    .select("exam_id")
+    .in("exam_id", examIds);
+
+  if (error || !data) {
+    return counts;
+  }
+
+  for (const row of data as Array<{ exam_id: string }>) {
+    counts.set(row.exam_id, (counts.get(row.exam_id) ?? 0) + 1);
+  }
+
+  return counts;
+}
+
+export async function fetchStudentExamsSections(): Promise<{
+  openNow: StudentExamCardItem[];
+  upcoming: StudentExamCardItem[];
+  past: StudentExamCardItem[];
+}> {
+  const supabase = await createClient();
+
+  // RLS returns only published exams of the student's enrolled classes & own attempts
+  const [examsRes, attemptsRes] = await Promise.all([
+    supabase
+      .from("exams")
+      .select(
+        "id, class_id, title, opens_at, closes_at, duration_minutes, classes(id, name, academic_year)"
+      )
+      .eq("is_published", true)
+      .order("opens_at", { ascending: true }),
+    supabase
+      .from("attempts")
+      .select(
+        "id, exam_id, started_at, deadline_at, submitted_at, correct_count, total_questions, shuffle_seed"
+      ),
+  ]);
+
+  if (examsRes.error || attemptsRes.error) {
+    throw new Error("Failed to load scheduled exams.");
+  }
+
+  const rawExams = (examsRes.data ?? []) as unknown as RawPublishedExamRow[];
+  let rawAttempts = (attemptsRes.data ?? []) as RawAttemptRow[];
+  const nowMs = Date.now();
+
+  // Lazily finalize any unsubmitted attempt whose deadline_at has already passed
+  const expiredExamIds = Array.from(
+    new Set(
+      rawAttempts
+        .filter(
+          (a) =>
+            a.submitted_at === null &&
+            new Date(a.deadline_at).getTime() <= nowMs
+        )
+        .map((a) => a.exam_id)
+    )
+  );
+
+  if (expiredExamIds.length > 0) {
+    await Promise.all(
+      expiredExamIds.map((examId) =>
+        supabase.rpc("finalize_expired_attempts", { p_exam_id: examId })
+      )
+    );
+    const refreshed = await supabase
+      .from("attempts")
+      .select(
+        "id, exam_id, started_at, deadline_at, submitted_at, correct_count, total_questions, shuffle_seed"
+      );
+    if (!refreshed.error && refreshed.data) {
+      rawAttempts = refreshed.data as RawAttemptRow[];
+    }
+  }
+
+  const questionCounts = await countQuestionsForExamIds(
+    rawExams.map((e) => e.id)
+  );
+
+  const attemptByExamId = new Map<string, RawAttemptRow>();
+  for (const attempt of rawAttempts) {
+    attemptByExamId.set(attempt.exam_id, attempt);
+  }
+
+  const openNow: StudentExamCardItem[] = [];
+  const upcoming: StudentExamCardItem[] = [];
+  const past: StudentExamCardItem[] = [];
+
+  for (const exam of rawExams) {
+    const opensMs = new Date(exam.opens_at).getTime();
+    const closesMs = new Date(exam.closes_at).getTime();
+    const attempt = attemptByExamId.get(exam.id) ?? null;
+    const hasActiveAttempt =
+      attempt !== null &&
+      attempt.submitted_at === null &&
+      nowMs < new Date(attempt.deadline_at).getTime();
+    const isSubmitted = attempt !== null && attempt.submitted_at !== null;
+
+    const baseCard = {
+      id: exam.id,
+      title: exam.title,
+      className: exam.classes?.name ?? "Class",
+      academicYear: exam.classes?.academic_year ?? 0,
+      opensAtIso: exam.opens_at,
+      closesAtIso: exam.closes_at,
+      opensLabel: formatColomboDateTime(exam.opens_at),
+      closesLabel: formatColomboDateTime(exam.closes_at),
+      durationMinutes: exam.duration_minutes,
+      questionCount: questionCounts.get(exam.id) ?? 0,
+      attemptId: attempt?.id ?? null,
+    };
+
+    if (hasActiveAttempt) {
+      openNow.push({ ...baseCard, actionKind: "continue" });
+      continue;
+    }
+
+    if (nowMs < opensMs) {
+      upcoming.push({
+        ...baseCard,
+        actionKind: isSubmitted ? "result" : "upcoming",
+      });
+      continue;
+    }
+
+    if (nowMs < closesMs) {
+      openNow.push({
+        ...baseCard,
+        actionKind: isSubmitted ? "result" : "start",
+      });
+      continue;
+    }
+
+    past.push({
+      ...baseCard,
+      actionKind: isSubmitted ? "result" : "missed",
+    });
+  }
+
+  // Sort Past newest-first so recent exams appear at the top
+  past.sort(
+    (a, b) =>
+      new Date(b.closesAtIso).getTime() - new Date(a.closesAtIso).getTime()
+  );
+
+  return { openNow, upcoming, past };
+}
+
+export async function fetchExamStartConfirmationData(examId: string): Promise<
+  | { kind: "not_found" }
+  | { kind: "redirect_live"; attemptId: string }
+  | { kind: "redirect_result"; attemptId: string }
+  | {
+      kind: "closed_or_unopened";
+      title: string;
+      className: string;
+      message: string;
+    }
+  | {
+      kind: "ready";
+      examId: string;
+      title: string;
+      className: string;
+      academicYear: number;
+      durationMinutes: number;
+      closesLabel: string;
+      questionCount: number;
+    }
+> {
+  const supabase = await createClient();
+
+  const [examRes, attemptRes] = await Promise.all([
+    supabase
+      .from("exams")
+      .select(
+        "id, class_id, title, opens_at, closes_at, duration_minutes, classes(id, name, academic_year)"
+      )
+      .eq("id", examId)
+      .eq("is_published", true)
+      .maybeSingle<RawPublishedExamRow>(),
+    supabase
+      .from("attempts")
+      .select("id, exam_id, deadline_at, submitted_at")
+      .eq("exam_id", examId)
+      .maybeSingle<{
+        id: string;
+        exam_id: string;
+        deadline_at: string;
+        submitted_at: string | null;
+      }>(),
+  ]);
+
+  if (examRes.error) {
+    throw new Error("Failed to load exam confirmation details.");
+  }
+
+  if (!examRes.data) {
+    return { kind: "not_found" };
+  }
+
+  const exam = examRes.data;
+  const attempt = attemptRes.data;
+  const nowMs = Date.now();
+
+  if (attempt) {
+    if (
+      attempt.submitted_at === null &&
+      nowMs < new Date(attempt.deadline_at).getTime()
+    ) {
+      return { kind: "redirect_live", attemptId: attempt.id };
+    }
+
+    if (attempt.submitted_at === null) {
+      await supabase.rpc("finalize_expired_attempts", { p_exam_id: exam.id });
+    }
+    return { kind: "redirect_result", attemptId: attempt.id };
+  }
+
+  const opensMs = new Date(exam.opens_at).getTime();
+  const closesMs = new Date(exam.closes_at).getTime();
+
+  if (nowMs < opensMs) {
+    return {
+      kind: "closed_or_unopened",
+      title: exam.title,
+      className: exam.classes?.name ?? "Class",
+      message: `This exam opens at ${formatColomboDateTime(exam.opens_at)}.`,
+    };
+  }
+
+  if (nowMs >= closesMs) {
+    return {
+      kind: "closed_or_unopened",
+      title: exam.title,
+      className: exam.classes?.name ?? "Class",
+      message: `This exam closed at ${formatColomboDateTime(exam.closes_at)}.`,
+    };
+  }
+
+  const counts = await countQuestionsForExamIds([exam.id]);
+  const questionCount = counts.get(exam.id) ?? 0;
+
+  return {
+    kind: "ready",
+    examId: exam.id,
+    title: exam.title,
+    className: exam.classes?.name ?? "Class",
+    academicYear: exam.classes?.academic_year ?? 0,
+    durationMinutes: exam.duration_minutes,
+    closesLabel: formatColomboDateTime(exam.closes_at),
+    questionCount,
+  };
+}
+
+export interface LiveExamQuestionPayload {
+  display_order: number;
+  question_id: string;
+  question_text: string;
+  option_a: string;
+  option_b: string;
+  option_c: string;
+  option_d: string;
+  selected_option: McqOption | null;
+}
+
+export async function fetchLiveAttemptSessionData(attemptId: string): Promise<
+  | { kind: "not_found" }
+  | { kind: "redirect_result" }
+  | {
+      kind: "active";
+      attemptId: string;
+      examTitle: string;
+      className: string;
+      shuffleSeed: number;
+      deadlineAtIso: string;
+      serverNowMs: number;
+      questions: LiveExamQuestionPayload[];
+    }
+> {
+  const supabase = await createClient();
+
+  const { data: attempt, error: attemptError } = await supabase
+    .from("attempts")
+    .select(
+      "id, exam_id, deadline_at, submitted_at, shuffle_seed, exams(id, title, classes(name))"
+    )
+    .eq("id", attemptId)
+    .maybeSingle<{
+      id: string;
+      exam_id: string;
+      deadline_at: string;
+      submitted_at: string | null;
+      shuffle_seed: number;
+      exams: {
+        id: string;
+        title: string;
+        classes: { name: string } | null;
+      } | null;
+    }>();
+
+  if (attemptError) {
+    throw new Error("Failed to load exam attempt.");
+  }
+
+  if (!attempt) {
+    return { kind: "not_found" };
+  }
+
+  // If already submitted or deadline_at has passed when page loads, finalize and go to result
+  if (
+    attempt.submitted_at !== null ||
+    new Date(attempt.deadline_at).getTime() <= Date.now()
+  ) {
+    if (attempt.submitted_at === null) {
+      await supabase.rpc("submit_attempt", { p_attempt_id: attemptId });
+    }
+    return { kind: "redirect_result" };
+  }
+
+  const { data: rpcRows, error: rpcError } = await supabase.rpc(
+    "get_attempt_questions",
+    { p_attempt_id: attemptId }
+  );
+
+  const serverNowMs = Date.now();
+
+  if (rpcError) {
+    if (
+      rpcError.message.includes("submitted") ||
+      rpcError.message.includes("expired")
+    ) {
+      await supabase.rpc("submit_attempt", { p_attempt_id: attemptId });
+      return { kind: "redirect_result" };
+    }
+    throw new Error("Failed to load exam questions.");
+  }
+
+  const rawList = (rpcRows ?? []) as Array<{
+    display_order: number;
+    question_id: string;
+    question_text: string;
+    option_a: string;
+    option_b: string;
+    option_c: string;
+    option_d: string;
+    selected_option: string | null;
+    deadline_at: string;
+  }>;
+
+  const questions: LiveExamQuestionPayload[] = rawList.map((row) => ({
+    display_order: row.display_order,
+    question_id: row.question_id,
+    question_text: row.question_text,
+    option_a: row.option_a,
+    option_b: row.option_b,
+    option_c: row.option_c,
+    option_d: row.option_d,
+    selected_option:
+      row.selected_option === "A" ||
+      row.selected_option === "B" ||
+      row.selected_option === "C" ||
+      row.selected_option === "D"
+        ? row.selected_option
+        : null,
+  }));
+
+  const authoritativeDeadline =
+    rawList[0]?.deadline_at ?? attempt.deadline_at;
+
+  return {
+    kind: "active",
+    attemptId: attempt.id,
+    examTitle: attempt.exams?.title ?? "Online Exam",
+    className: attempt.exams?.classes?.name ?? "Class",
+    shuffleSeed: attempt.shuffle_seed,
+    deadlineAtIso: authoritativeDeadline,
+    serverNowMs,
+    questions,
+  };
+}
+
+export interface AttemptReviewRow {
+  display_order: number;
+  question_position: number;
+  question_id: string;
+  question_text: string;
+  option_a: string;
+  option_b: string;
+  option_c: string;
+  option_d: string;
+  selected_option: McqOption | null;
+  correct_option: McqOption;
+  is_correct: boolean;
+}
+
+export async function fetchAttemptResultPageData(attemptId: string): Promise<
+  | { kind: "not_found" }
+  | { kind: "redirect_live" }
+  | {
+      kind: "result";
+      attemptId: string;
+      examTitle: string;
+      className: string;
+      academicYear: number;
+      correctCount: number;
+      totalQuestions: number;
+      percentageLabel: string;
+      submittedAtLabel: string;
+      closesAtLabel: string;
+      canViewReview: boolean;
+      shuffleSeed: number;
+      reviewRows: AttemptReviewRow[];
+    }
+> {
+  const supabase = await createClient();
+
+  const fetchAttempt = () =>
+    supabase
+      .from("attempts")
+      .select(
+        "id, exam_id, deadline_at, submitted_at, correct_count, total_questions, shuffle_seed, exams(id, title, closes_at, classes(name, academic_year))"
+      )
+      .eq("id", attemptId)
+      .maybeSingle<{
+        id: string;
+        exam_id: string;
+        deadline_at: string;
+        submitted_at: string | null;
+        correct_count: number | null;
+        total_questions: number | null;
+        shuffle_seed: number;
+        exams: {
+          id: string;
+          title: string;
+          closes_at: string;
+          classes: { name: string; academic_year: number } | null;
+        } | null;
+      }>();
+
+  const initialRes = await fetchAttempt();
+
+  if (initialRes.error) {
+    throw new Error("Failed to load exam result.");
+  }
+
+  let attempt = initialRes.data;
+  if (!attempt) {
+    return { kind: "not_found" };
+  }
+
+  const nowMs = Date.now();
+
+  if (attempt.submitted_at === null) {
+    if (nowMs < new Date(attempt.deadline_at).getTime()) {
+      return { kind: "redirect_live" };
+    }
+
+    // Deadline passed -> lazily finalize before reading score
+    await supabase.rpc("finalize_expired_attempts", {
+      p_exam_id: attempt.exam_id,
+    });
+    const refreshed = await fetchAttempt();
+    if (refreshed.error || !refreshed.data) {
+      throw new Error("Failed to finalize expired exam attempt.");
+    }
+    attempt = refreshed.data;
+  }
+
+  const correctCount = attempt.correct_count ?? 0;
+  const totalQuestions = attempt.total_questions ?? 0;
+  const percentageLabel =
+    totalQuestions > 0
+      ? ((correctCount * 100) / totalQuestions).toFixed(1)
+      : "0.0";
+
+  const closesAtIso = attempt.exams?.closes_at ?? new Date(0).toISOString();
+  const closesAtMs = new Date(closesAtIso).getTime();
+  const canViewReview = Date.now() > closesAtMs;
+
+  let reviewRows: AttemptReviewRow[] = [];
+  if (canViewReview) {
+    const { data: reviewData, error: reviewError } = await supabase.rpc(
+      "get_attempt_review",
+      { p_attempt_id: attemptId }
+    );
+
+    if (reviewError) {
+      throw new Error("Failed to load exam answer review.");
+    }
+
+    reviewRows = ((reviewData ?? []) as Array<{
+      display_order: number;
+      question_position: number;
+      question_id: string;
+      question_text: string;
+      option_a: string;
+      option_b: string;
+      option_c: string;
+      option_d: string;
+      selected_option: string | null;
+      correct_option: string;
+      is_correct: boolean;
+    }>).map((r) => ({
+      display_order: r.display_order,
+      question_position: r.question_position,
+      question_id: r.question_id,
+      question_text: r.question_text,
+      option_a: r.option_a,
+      option_b: r.option_b,
+      option_c: r.option_c,
+      option_d: r.option_d,
+      selected_option:
+        r.selected_option === "A" ||
+        r.selected_option === "B" ||
+        r.selected_option === "C" ||
+        r.selected_option === "D"
+          ? r.selected_option
+          : null,
+      correct_option: (["A", "B", "C", "D"].includes(r.correct_option)
+        ? r.correct_option
+        : "A") as McqOption,
+      is_correct: r.is_correct,
+    }));
+  }
+
+  return {
+    kind: "result",
+    attemptId: attempt.id,
+    examTitle: attempt.exams?.title ?? "Online Exam",
+    className: attempt.exams?.classes?.name ?? "Class",
+    academicYear: attempt.exams?.classes?.academic_year ?? 0,
+    correctCount,
+    totalQuestions,
+    percentageLabel,
+    submittedAtLabel: attempt.submitted_at
+      ? formatColomboDateTime(attempt.submitted_at)
+      : "—",
+    closesAtLabel: formatColomboDateTime(closesAtIso),
+    canViewReview,
+    shuffleSeed: attempt.shuffle_seed,
+    reviewRows,
+  };
+}

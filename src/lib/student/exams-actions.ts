@@ -1,0 +1,157 @@
+"use server";
+
+import { revalidatePath } from "next/cache";
+import { requireStudent } from "@/lib/auth/session";
+import type { McqOption } from "@/lib/exams/status";
+import { createClient } from "@/lib/supabase/server";
+import { isValidUuid } from "@/lib/utils/uuid";
+
+export interface StartAttemptActionResult {
+  ok: boolean;
+  attemptId: string | null;
+  redirectToResult?: boolean;
+  error: string | null;
+}
+
+export interface SaveAnswerActionResult {
+  ok: boolean;
+  expiredOrSubmitted?: boolean;
+  error: string | null;
+}
+
+export interface SubmitAttemptActionResult {
+  ok: boolean;
+  error: string | null;
+}
+
+export async function startExamAttemptAction(
+  examId: string
+): Promise<StartAttemptActionResult> {
+  await requireStudent();
+
+  if (!isValidUuid(examId)) {
+    return { ok: false, attemptId: null, error: "Invalid exam identifier." };
+  }
+
+  const supabase = await createClient();
+
+  const { data, error } = await supabase.rpc("start_attempt", {
+    p_exam_id: examId,
+  });
+
+  if (error || !data) {
+    const message = error?.message ?? "Could not start exam.";
+
+    // If the student already submitted or their attempt expired, finalize and send to result
+    if (
+      message.includes("already submitted") ||
+      message.includes("expired")
+    ) {
+      await supabase.rpc("finalize_expired_attempts", { p_exam_id: examId });
+      const { data: existing } = await supabase
+        .from("attempts")
+        .select("id")
+        .eq("exam_id", examId)
+        .maybeSingle<{ id: string }>();
+
+      if (existing?.id) {
+        revalidatePath("/exams");
+        return {
+          ok: true,
+          attemptId: existing.id,
+          redirectToResult: true,
+          error: null,
+        };
+      }
+    }
+
+    return {
+      ok: false,
+      attemptId: null,
+      error: message,
+    };
+  }
+
+  const attempt = data as { id: string };
+  revalidatePath("/exams");
+  revalidatePath("/home");
+
+  return {
+    ok: true,
+    attemptId: attempt.id,
+    error: null,
+  };
+}
+
+export async function saveExamAnswerAction(
+  attemptId: string,
+  questionId: string,
+  originalOption: McqOption
+): Promise<SaveAnswerActionResult> {
+  await requireStudent();
+
+  if (!isValidUuid(attemptId) || !isValidUuid(questionId)) {
+    return {
+      ok: false,
+      error: "Invalid attempt or question identifier.",
+    };
+  }
+
+  if (!["A", "B", "C", "D"].includes(originalOption)) {
+    return {
+      ok: false,
+      error: "Invalid answer option.",
+    };
+  }
+
+  const supabase = await createClient();
+  const { error } = await supabase.rpc("save_answer", {
+    p_attempt_id: attemptId,
+    p_question_id: questionId,
+    p_option: originalOption,
+  });
+
+  if (error) {
+    const msg = error.message ?? "Failed to save answer.";
+    const expiredOrSubmitted =
+      msg.includes("already been submitted") ||
+      msg.includes("deadline has passed");
+
+    return {
+      ok: false,
+      expiredOrSubmitted,
+      error: msg,
+    };
+  }
+
+  return { ok: true, error: null };
+}
+
+export async function submitExamAttemptAction(
+  attemptId: string
+): Promise<SubmitAttemptActionResult> {
+  await requireStudent();
+
+  if (!isValidUuid(attemptId)) {
+    return { ok: false, error: "Invalid attempt identifier." };
+  }
+
+  const supabase = await createClient();
+  const { error } = await supabase.rpc("submit_attempt", {
+    p_attempt_id: attemptId,
+  });
+
+  if (error) {
+    return {
+      ok: false,
+      error: error.message || "Could not submit exam. Please try again.",
+    };
+  }
+
+  revalidatePath("/exams");
+  revalidatePath(`/exams/${attemptId}/result`);
+  revalidatePath("/marks");
+  revalidatePath("/home");
+
+  return { ok: true, error: null };
+}

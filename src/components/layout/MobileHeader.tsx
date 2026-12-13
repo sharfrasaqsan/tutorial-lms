@@ -1,0 +1,33 @@
+import { signOutAction } from "@/lib/auth/actions";
+import { COLLEGE_NAME } from "@/lib/constants";
+import { UserAvatar } from "./UserAvatar";
+
+export interface MobileHeaderProps {
+  fullName: string;
+  subtitle: string;
+}
+
+export function MobileHeader({ fullName, subtitle }: MobileHeaderProps) {
+  return (
+    <header className="sticky top-0 z-30 flex h-14 items-center justify-between gap-3 border-b border-line bg-white px-4 md:hidden">
+      <div className="min-w-0">
+        <p className="truncate font-display text-xs font-semibold uppercase tracking-[0.14em] text-accent">
+          {COLLEGE_NAME}
+        </p>
+        <p className="truncate text-xs font-medium text-muted">{subtitle}</p>
+      </div>
+
+      <div className="flex shrink-0 items-center gap-2">
+        <UserAvatar name={fullName} className="h-8 w-8 text-xs" />
+        <form action={signOutAction}>
+          <button
+            type="submit"
+            className="inline-flex min-h-[44px] items-center justify-center rounded-[10px] border border-line bg-white px-3 text-xs font-medium text-ink transition-colors hover:bg-bg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+          >
+            Sign out
+          </button>
+        </form>
+      </div>
+    </header>
+  );
+}

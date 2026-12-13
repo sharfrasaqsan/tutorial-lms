@@ -1,0 +1,139 @@
+"use client";
+
+import { useId, useMemo, useState } from "react";
+import Link from "next/link";
+import { NavIcon } from "@/components/layout/NavIcons";
+import { Badge, Card, EmptyState } from "@/components/ui";
+import type {
+  StudentClassRef,
+  StudentMarkListItem,
+} from "@/lib/student/dashboard-queries";
+import { MarksProgressChart } from "./MarksProgressChart";
+
+export function StudentMarksView({
+  classes,
+  marks,
+}: {
+  classes: StudentClassRef[];
+  marks: StudentMarkListItem[];
+}) {
+  const [selectedClassId, setSelectedClassId] = useState("all");
+  const selectId = useId();
+
+  const filteredMarks = useMemo(() => {
+    if (selectedClassId === "all") return marks;
+    return marks.filter((m) => m.classId === selectedClassId);
+  }, [marks, selectedClassId]);
+
+  if (marks.length === 0) {
+    return (
+      <EmptyState
+        icon={<NavIcon name="marks" />}
+        title="No marks recorded yet"
+        description="Your completed online MCQ exam scores and paper-exam marks will appear here."
+      />
+    );
+  }
+
+  return (
+    <div className="flex flex-col gap-6">
+      {classes.length > 0 ? (
+        <Card className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+          <div className="w-full sm:max-w-xs">
+            <label
+              htmlFor={selectId}
+              className="mb-1.5 block text-sm font-medium text-ink"
+            >
+              Filter by class
+            </label>
+            <select
+              id={selectId}
+              value={selectedClassId}
+              onChange={(e) => setSelectedClassId(e.target.value)}
+              className="min-h-[44px] w-full rounded-[10px] border border-line bg-white px-3.5 py-2.5 text-base text-ink focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/25"
+            >
+              <option value="all">All classes ({marks.length})</option>
+              {classes.map((cls) => (
+                <option key={cls.id} value={cls.id}>
+                  {cls.name} ({cls.academicYear})
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <p className="text-sm text-muted">
+            Showing {filteredMarks.length}{" "}
+            {filteredMarks.length === 1 ? "result" : "results"}
+          </p>
+        </Card>
+      ) : null}
+
+      <MarksProgressChart marks={filteredMarks} />
+
+      {filteredMarks.length === 0 ? (
+        <EmptyState
+          icon={<NavIcon name="marks" />}
+          title="No marks for this class yet"
+          description="Select All classes above to view your other results."
+        />
+      ) : (
+        <Card className="overflow-hidden p-0">
+          <ul className="divide-y divide-line">
+            {filteredMarks.map((item) => {
+              const content = (
+                <div className="flex items-center justify-between gap-4">
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Badge
+                        variant={item.type === "Online" ? "teal" : "neutral"}
+                      >
+                        {item.type}
+                      </Badge>
+                      <span className="text-xs text-muted">
+                        {item.dateLabel}
+                      </span>
+                    </div>
+                    <p className="mt-1.5 font-medium text-ink">{item.title}</p>
+                    <p className="mt-0.5 text-xs text-muted">
+                      {item.className} ({item.academicYear})
+                    </p>
+                  </div>
+
+                  <div className="shrink-0 text-right">
+                    <p className="font-display text-2xl font-bold text-ink">
+                      {item.percentageLabel}
+                      <span className="text-sm font-semibold text-muted">
+                        {" "}
+                        / 100
+                      </span>
+                    </p>
+                    <p className="mt-0.5 text-xs text-muted">
+                      {item.type === "Online"
+                        ? `${item.detailLabel} · View result`
+                        : item.detailLabel}
+                    </p>
+                  </div>
+                </div>
+              );
+
+              return (
+                <li key={item.id}>
+                  {item.type === "Online" && item.attemptId ? (
+                    <Link
+                      href={`/exams/${item.attemptId}/result`}
+                      className="block px-5 py-4 transition-colors hover:bg-bg focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent sm:px-6"
+                    >
+                      {content}
+                    </Link>
+                  ) : (
+                    <div className="px-5 py-4 sm:px-6">{content}</div>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        </Card>
+      )}
+    </div>
+  );
+}

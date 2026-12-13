@@ -32,3 +32,25 @@
     letter-spacing: -0.015em;
   }
 }
+
+@media print {
+  html[data-printing-slip="true"] body * {
+    visibility: hidden !important;
+  }
+
+  html[data-printing-slip="true"] [data-login-slip="true"],
+  html[data-printing-slip="true"] [data-login-slip="true"] * {
+    visibility: visible !important;
+  }
+
+  html[data-printing-slip="true"] [data-login-slip="true"] {
+    position: fixed !important;
+    inset: 24px 24px auto 24px !important;
+    max-width: 460px !important;
+    margin: 0 auto !important;
+  }
+
+  html[data-printing-slip="true"] [data-slip-actions="true"] {
+    display: none !important;
+  }
+}

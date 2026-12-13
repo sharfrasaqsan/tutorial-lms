@@ -1,0 +1,111 @@
+import { createServerClient } from "@supabase/ssr";
+import { NextResponse, type NextRequest } from "next/server";
+
+function buildRedirect(
+  request: NextRequest,
+  supabaseResponse: NextResponse,
+  pathname: string,
+  query?: Record<string, string>
+): NextResponse {
+  const url = request.nextUrl.clone();
+  url.pathname = pathname;
+  url.search = "";
+
+  if (query) {
+    for (const [key, value] of Object.entries(query)) {
+      url.searchParams.set(key, value);
+    }
+  }
+
+  const redirectResponse = NextResponse.redirect(url);
+
+  // Preserve any refreshed or cleared auth cookies on redirect responses
+  supabaseResponse.cookies.getAll().forEach((cookie) => {
+    redirectResponse.cookies.set(cookie);
+  });
+
+  return redirectResponse;
+}
+
+export async function updateSession(
+  request: NextRequest
+): Promise<NextResponse> {
+  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+
+  if (!supabaseUrl || !supabaseAnonKey) {
+    throw new Error(
+      "Missing NEXT_PUBLIC_SUPABASE_URL or NEXT_PUBLIC_SUPABASE_ANON_KEY."
+    );
+  }
+
+  let supabaseResponse = NextResponse.next({ request });
+
+  const supabase = createServerClient(supabaseUrl, supabaseAnonKey, {
+    cookies: {
+      getAll() {
+        return request.cookies.getAll();
+      },
+      setAll(cookiesToSet, headers) {
+        cookiesToSet.forEach(({ name, value }) => {
+          request.cookies.set(name, value);
+        });
+        supabaseResponse = NextResponse.next({ request });
+        cookiesToSet.forEach(({ name, value, options }) => {
+          supabaseResponse.cookies.set(name, value, options);
+        });
+        if (headers) {
+          Object.entries(headers).forEach(([key, value]) => {
+            supabaseResponse.headers.set(key, value);
+          });
+        }
+      },
+    },
+  });
+
+  const {
+    data: { user },
+    error: userError,
+  } = await supabase.auth.getUser();
+
+  const { pathname } = request.nextUrl;
+  const isLoginRoute = pathname === "/login";
+  const isAdminRoute = pathname === "/admin" || pathname.startsWith("/admin/");
+
+  if (userError || !user) {
+    if (isLoginRoute) {
+      return supabaseResponse;
+    }
+    return buildRedirect(request, supabaseResponse, "/login");
+  }
+
+  const { data: profile, error: profileError } = await supabase
+    .from("profiles")
+    .select("role, is_active")
+    .eq("id", user.id)
+    .maybeSingle<{ role: "admin" | "student"; is_active: boolean }>();
+
+  if (profileError || !profile || !profile.is_active) {
+    await supabase.auth.signOut();
+    return buildRedirect(
+      request,
+      supabaseResponse,
+      "/login",
+      profile && !profile.is_active ? { reason: "inactive" } : undefined
+    );
+  }
+
+  if (profile.role === "admin") {
+    if (isLoginRoute || pathname === "/" || !isAdminRoute) {
+      return buildRedirect(request, supabaseResponse, "/admin");
+    }
+    return supabaseResponse;
+  }
+
+  // Active student: protect /admin/* and redirect /login or / to /home
+  if (isLoginRoute || pathname === "/" || isAdminRoute) {
+    return buildRedirect(request, supabaseResponse, "/home");
+  }
+
+  return supabaseResponse;
+}
