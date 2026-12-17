@@ -31,6 +31,7 @@ export interface OnlineExamStudentRow {
   percentageLabel: string;
   submittedAtIso: string | null;
   submittedAtLabel: string;
+  violationCount: number;
 }
 
 export interface OnlineExamSummaryStats {
@@ -283,7 +284,7 @@ export async function fetchAdminMarksOverviewData(
       supabase
         .from("attempts")
         .select(
-          "id, student_id, deadline_at, submitted_at, correct_count, total_questions, profiles(id, full_name, student_code)"
+          "id, student_id, deadline_at, submitted_at, correct_count, total_questions, violation_count, profiles(id, full_name, student_code)"
         )
         .eq("exam_id", selectedExam.id),
     ]);
@@ -308,6 +309,7 @@ export async function fetchAdminMarksOverviewData(
       submitted_at: string | null;
       correct_count: number | null;
       total_questions: number | null;
+      violation_count: number;
       profiles: {
         id: string;
         full_name: string;
@@ -365,6 +367,7 @@ export async function fetchAdminMarksOverviewData(
           percentageLabel: "—",
           submittedAtIso: null,
           submittedAtLabel: "—",
+          violationCount: 0,
         };
       }
 
@@ -381,6 +384,7 @@ export async function fetchAdminMarksOverviewData(
           percentageLabel: "—",
           submittedAtIso: null,
           submittedAtLabel: "—",
+          violationCount: attempt.violation_count ?? 0,
         };
       }
 
@@ -401,6 +405,7 @@ export async function fetchAdminMarksOverviewData(
         percentageLabel: `${pct.toFixed(1)}%`,
         submittedAtIso: attempt.submitted_at,
         submittedAtLabel: formatColomboDateTime(attempt.submitted_at),
+        violationCount: attempt.violation_count ?? 0,
       };
     });
 

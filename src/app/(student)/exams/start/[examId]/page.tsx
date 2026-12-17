@@ -132,6 +132,15 @@ async function StartExamContent({
                 negative marking; marks are calculated out of 100.
               </span>
             </li>
+            <li className="flex items-start gap-2.5">
+              <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-accent" />
+              <span>
+                <strong>Strict exam mode.</strong> The exam runs in fullscreen
+                with copy, paste, right-click, printing, and screenshots
+                restricted. Exiting fullscreen or switching tabs/apps is
+                recorded and reported to your teacher.
+              </span>
+            </li>
           </ul>
         </div>
 

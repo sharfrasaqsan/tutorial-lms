@@ -155,3 +155,26 @@ export async function submitExamAttemptAction(
 
   return { ok: true, error: null };
 }
+
+export async function recordAttemptViolationAction(
+  attemptId: string,
+  reason: string
+): Promise<{ ok: boolean; violationCount: number | null }> {
+  await requireStudent();
+
+  if (!isValidUuid(attemptId)) {
+    return { ok: false, violationCount: null };
+  }
+
+  const supabase = await createClient();
+  const { data, error } = await supabase.rpc("record_attempt_violation", {
+    p_attempt_id: attemptId,
+    p_reason: reason.slice(0, 64),
+  });
+
+  if (error || typeof data !== "number") {
+    return { ok: false, violationCount: null };
+  }
+
+  return { ok: true, violationCount: data };
+}

@@ -101,6 +101,7 @@ export function OnlineResultsSection({
       "Correct Count",
       "Total Questions",
       "Percentage",
+      "Violations",
       "Submitted At (Asia/Colombo)",
     ];
 
@@ -114,6 +115,7 @@ export function OnlineResultsSection({
           row.correctCount !== null ? String(row.correctCount) : "",
           row.totalQuestions !== null ? String(row.totalQuestions) : "",
           row.percentage !== null ? row.percentage.toFixed(1) : "",
+          row.attemptId ? String(row.violationCount) : "",
           row.submittedAtLabel === "—" ? "" : row.submittedAtLabel,
         ]
           .map(escapeCsvCell)
@@ -283,6 +285,7 @@ export function OnlineResultsSection({
                   <th className="px-5 py-3">Status</th>
                   <th className="px-5 py-3">Correct</th>
                   <th className="px-5 py-3">Percentage</th>
+                  <th className="px-5 py-3">Violations</th>
                   <th className="px-5 py-3">Submitted (Asia/Colombo)</th>
                   <th className="px-5 py-3 text-right">Action</th>
                 </tr>
@@ -313,6 +316,17 @@ export function OnlineResultsSection({
                     </td>
                     <td className="whitespace-nowrap px-5 py-3.5 font-display font-semibold text-ink">
                       {row.percentageLabel}
+                    </td>
+                    <td className="whitespace-nowrap px-5 py-3.5">
+                      {row.attemptId ? (
+                        row.violationCount > 0 ? (
+                          <Badge variant="accent">{row.violationCount}</Badge>
+                        ) : (
+                          <span className="text-muted">0</span>
+                        )
+                      ) : (
+                        <span className="text-xs text-muted">—</span>
+                      )}
                     </td>
                     <td className="whitespace-nowrap px-5 py-3.5 text-muted">
                       {row.submittedAtLabel}
@@ -371,6 +385,9 @@ export function OnlineResultsSection({
                     {row.correctCount !== null && row.totalQuestions !== null
                       ? `${row.correctCount} / ${row.totalQuestions} correct`
                       : "No score yet"}
+                    {row.attemptId && row.violationCount > 0
+                      ? ` · ${row.violationCount} violation${row.violationCount === 1 ? "" : "s"}`
+                      : ""}
                   </span>
                   <span>{row.submittedAtLabel}</span>
                 </div>

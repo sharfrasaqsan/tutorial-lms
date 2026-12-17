@@ -12,10 +12,8 @@ export const metadata: Metadata = {
 };
 
 async function StudentHomeContent() {
-  const [profile, homeData] = await Promise.all([
-    requireStudent(),
-    fetchStudentHomeData(),
-  ]);
+  const profile = await requireStudent();
+  const homeData = await fetchStudentHomeData();
 
   const firstName =
     profile.full_name.trim().split(/\s+/)[0] || profile.full_name;

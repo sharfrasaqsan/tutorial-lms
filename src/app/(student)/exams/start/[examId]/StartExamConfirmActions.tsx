@@ -6,6 +6,25 @@ import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui";
 import { startExamAttemptAction } from "@/lib/student/exams-actions";
 
+async function tryEnterFullscreen(): Promise<void> {
+  if (typeof document === "undefined") return;
+  const el = document.documentElement as HTMLElement & {
+    webkitRequestFullscreen?: () => Promise<void> | void;
+  };
+  if (document.fullscreenElement) return;
+
+  try {
+    if (typeof el.requestFullscreen === "function") {
+      await el.requestFullscreen();
+    } else if (typeof el.webkitRequestFullscreen === "function") {
+      await el.webkitRequestFullscreen();
+    }
+  } catch {
+    // Some mobile browsers (e.g. iOS Safari) do not support Fullscreen API;
+    // ExamRunner enforces visibility/focus/copy lockdown regardless.
+  }
+}
+
 export function StartExamConfirmActions({ examId }: { examId: string }) {
   const router = useRouter();
   const [error, setError] = useState<string | null>(null);
@@ -15,6 +34,7 @@ export function StartExamConfirmActions({ examId }: { examId: string }) {
     setError(null);
 
     startTransition(async () => {
+      await tryEnterFullscreen();
       const result = await startExamAttemptAction(examId);
 
       if (!result.ok || !result.attemptId) {
@@ -52,7 +72,7 @@ export function StartExamConfirmActions({ examId }: { examId: string }) {
           isLoading={isPending}
           onClick={handleStartNow}
         >
-          Start now
+          Enter fullscreen &amp; start
         </Button>
       </div>
     </div>

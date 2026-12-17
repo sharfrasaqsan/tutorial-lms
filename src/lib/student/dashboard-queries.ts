@@ -1,4 +1,5 @@
 import "server-only";
+import { connection } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import {
   formatColomboDate,
@@ -177,6 +178,7 @@ export async function fetchStudentMarksAndClasses(): Promise<{
   classes: StudentClassRef[];
   marks: StudentMarkListItem[];
 }> {
+  await connection();
   const supabase = await createClient();
 
   const [classesRes, attemptsRes, paperRes] = await Promise.all([
@@ -229,6 +231,7 @@ export async function fetchStudentHomeData(): Promise<{
   latestMarks: StudentMarkListItem[];
   recentNotes: StudentRecentNoteItem[];
 }> {
+  await connection();
   const supabase = await createClient();
 
   const [examsRes, attemptsRes, paperRes, notesRes] = await Promise.all([

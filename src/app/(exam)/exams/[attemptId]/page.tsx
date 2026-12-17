@@ -42,6 +42,7 @@ async function LiveExamSessionContent({
       shuffleSeed={state.shuffleSeed}
       deadlineAtIso={state.deadlineAtIso}
       serverNowMs={state.serverNowMs}
+      initialViolationCount={state.initialViolationCount}
       questions={state.questions}
     />
   );

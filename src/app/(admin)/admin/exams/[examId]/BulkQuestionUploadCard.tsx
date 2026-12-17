@@ -1,9 +1,63 @@
 "use client";
 
 import { useId, useRef, useState, useTransition } from "react";
-import { Badge, Button, Card } from "@/components/ui";
+import { Badge, Button, Card, Input } from "@/components/ui";
 import { bulkImportQuestionsAction } from "@/lib/admin/exams-actions";
-import type { BulkParseResult } from "@/lib/exams/bulk-parser";
+import {
+  rebuildBulkParseResult,
+  type BulkParseResult,
+  type PreviewQuestionRow,
+} from "@/lib/exams/bulk-validation";
+import { MCQ_OPTIONS } from "@/lib/exams/status";
+import { cn } from "@/lib/utils/cn";
+
+function PencilIcon() {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.8"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      className="h-4 w-4"
+    >
+      <path d="M12 20h9" />
+      <path d="M16.5 3.5a2.121 2.121 0 1 1 3 3L7 19l-4 1 1-4 12.5-12.5Z" />
+    </svg>
+  );
+}
+
+function TrashIcon() {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.8"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      className="h-4 w-4"
+    >
+      <path d="M3 6h18" />
+      <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6" />
+      <path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
+      <path d="M10 11v6" />
+      <path d="M14 11v6" />
+    </svg>
+  );
+}
+
+interface RowDraft {
+  question_text: string;
+  option_a: string;
+  option_b: string;
+  option_c: string;
+  option_d: string;
+  correct_raw: string;
+}
 
 export function BulkQuestionUploadCard({
   examId,
@@ -14,10 +68,14 @@ export function BulkQuestionUploadCard({
 }) {
   const fileInputId = useId();
   const modeRadioName = useId();
+  const editQuestionId = useId();
+  const editCorrectId = useId();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [fileName, setFileName] = useState<string | null>(null);
   const [isParsing, setIsParsing] = useState(false);
   const [parseResult, setParseResult] = useState<BulkParseResult | null>(null);
+  const [editingRowNumber, setEditingRowNumber] = useState<number | null>(null);
+  const [rowDraft, setRowDraft] = useState<RowDraft | null>(null);
   const [mode, setMode] = useState<"append" | "replace">("append");
   const [serverError, setServerError] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
@@ -26,6 +84,8 @@ export function BulkQuestionUploadCard({
   async function handleFileChange(event: React.ChangeEvent<HTMLInputElement>) {
     setServerError(null);
     setSuccessMessage(null);
+    setEditingRowNumber(null);
+    setRowDraft(null);
 
     const file = event.target.files?.[0];
     if (!file) {
@@ -58,10 +118,56 @@ export function BulkQuestionUploadCard({
   function handleClearSelection() {
     setFileName(null);
     setParseResult(null);
+    setEditingRowNumber(null);
+    setRowDraft(null);
     setServerError(null);
     if (fileInputRef.current) {
       fileInputRef.current.value = "";
     }
+  }
+
+  function handleStartEdit(row: PreviewQuestionRow) {
+    setEditingRowNumber(row.spreadsheetRow);
+    setRowDraft({
+      question_text: row.question_text,
+      option_a: row.option_a,
+      option_b: row.option_b,
+      option_c: row.option_c,
+      option_d: row.option_d,
+      correct_raw: row.correct_option ?? row.correct_raw,
+    });
+  }
+
+  function handleCancelEdit() {
+    setEditingRowNumber(null);
+    setRowDraft(null);
+  }
+
+  function handleSaveRowEdit(spreadsheetRow: number) {
+    if (!parseResult || !rowDraft) return;
+
+    const updatedRows = parseResult.rows.map((row) =>
+      row.spreadsheetRow === spreadsheetRow
+        ? { ...row, ...rowDraft }
+        : row
+    );
+    setParseResult(rebuildBulkParseResult(updatedRows));
+    setEditingRowNumber(null);
+    setRowDraft(null);
+  }
+
+  function handleRemoveRow(spreadsheetRow: number) {
+    if (!parseResult) return;
+
+    if (editingRowNumber === spreadsheetRow) {
+      setEditingRowNumber(null);
+      setRowDraft(null);
+    }
+
+    const remainingRows = parseResult.rows.filter(
+      (row) => row.spreadsheetRow !== spreadsheetRow
+    );
+    setParseResult(rebuildBulkParseResult(remainingRows));
   }
 
   function handleConfirmImport() {
@@ -85,6 +191,8 @@ export function BulkQuestionUploadCard({
       setSuccessMessage(result.message ?? "Questions imported.");
       setFileName(null);
       setParseResult(null);
+      setEditingRowNumber(null);
+      setRowDraft(null);
       if (fileInputRef.current) {
         fileInputRef.current.value = "";
       }
@@ -95,7 +203,8 @@ export function BulkQuestionUploadCard({
   const canImport = Boolean(
     parseResult &&
       parseResult.errors.length === 0 &&
-      parseResult.validInputs.length > 0
+      parseResult.validInputs.length > 0 &&
+      editingRowNumber === null
   );
 
   return (
@@ -173,8 +282,8 @@ export function BulkQuestionUploadCard({
               className="rounded-[10px] border border-accent bg-bg p-4"
             >
               <p className="text-sm font-semibold text-accent">
-                Fix all validation errors in your file and upload again (nothing
-                was imported):
+                Fix or remove invalid rows below before importing (nothing was
+                imported):
               </p>
               <ul className="mt-2 max-h-56 list-disc space-y-1 overflow-y-auto pl-5 text-sm text-ink">
                 {parseResult.errors.map((err, idx) => (
@@ -186,7 +295,7 @@ export function BulkQuestionUploadCard({
 
           {parseResult.rows.length > 0 ? (
             <div className="overflow-x-auto rounded-[10px] border border-line">
-              <table className="w-full min-w-[680px] border-collapse text-left text-xs sm:text-sm">
+              <table className="w-full min-w-[780px] border-collapse text-left text-xs sm:text-sm">
                 <thead>
                   <tr className="border-b border-line bg-bg text-xs font-semibold uppercase tracking-wider text-muted">
                     <th className="px-3 py-2.5">Row</th>
@@ -197,11 +306,160 @@ export function BulkQuestionUploadCard({
                     <th className="px-3 py-2.5">C</th>
                     <th className="px-3 py-2.5">D</th>
                     <th className="px-3 py-2.5">Correct</th>
+                    <th className="px-3 py-2.5 text-right">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-line bg-white">
                   {parseResult.rows.map((row) => {
                     const rowInvalid = row.errors.length > 0;
+                    const isEditing =
+                      editingRowNumber === row.spreadsheetRow &&
+                      rowDraft !== null;
+
+                    if (isEditing && rowDraft) {
+                      return (
+                        <tr key={row.spreadsheetRow} className="bg-bg/70">
+                          <td colSpan={9} className="p-4">
+                            <div className="flex flex-col gap-3">
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="font-display text-sm font-semibold text-ink">
+                                  Editing Row {row.spreadsheetRow} (Question #
+                                  {row.position})
+                                </span>
+                              </div>
+
+                              <div className="flex flex-col gap-1.5">
+                                <label
+                                  htmlFor={editQuestionId}
+                                  className="text-xs font-medium text-ink"
+                                >
+                                  Question
+                                </label>
+                                <textarea
+                                  id={editQuestionId}
+                                  rows={2}
+                                  value={rowDraft.question_text}
+                                  onChange={(e) =>
+                                    setRowDraft({
+                                      ...rowDraft,
+                                      question_text: e.target.value,
+                                    })
+                                  }
+                                  disabled={isPending}
+                                  className="w-full rounded-[10px] border border-line bg-white px-3 py-2 text-sm text-ink focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/25"
+                                />
+                              </div>
+
+                              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+                                <Input
+                                  label="Option A"
+                                  value={rowDraft.option_a}
+                                  onChange={(e) =>
+                                    setRowDraft({
+                                      ...rowDraft,
+                                      option_a: e.target.value,
+                                    })
+                                  }
+                                  disabled={isPending}
+                                />
+                                <Input
+                                  label="Option B"
+                                  value={rowDraft.option_b}
+                                  onChange={(e) =>
+                                    setRowDraft({
+                                      ...rowDraft,
+                                      option_b: e.target.value,
+                                    })
+                                  }
+                                  disabled={isPending}
+                                />
+                                <Input
+                                  label="Option C"
+                                  value={rowDraft.option_c}
+                                  onChange={(e) =>
+                                    setRowDraft({
+                                      ...rowDraft,
+                                      option_c: e.target.value,
+                                    })
+                                  }
+                                  disabled={isPending}
+                                />
+                                <Input
+                                  label="Option D"
+                                  value={rowDraft.option_d}
+                                  onChange={(e) =>
+                                    setRowDraft({
+                                      ...rowDraft,
+                                      option_d: e.target.value,
+                                    })
+                                  }
+                                  disabled={isPending}
+                                />
+                                <div className="flex flex-col gap-1.5">
+                                  <label
+                                    htmlFor={editCorrectId}
+                                    className="text-sm font-medium text-ink"
+                                  >
+                                    Correct
+                                  </label>
+                                  <select
+                                    id={editCorrectId}
+                                    value={
+                                      MCQ_OPTIONS.includes(
+                                        rowDraft.correct_raw.toUpperCase() as
+                                          | "A"
+                                          | "B"
+                                          | "C"
+                                          | "D"
+                                      )
+                                        ? rowDraft.correct_raw.toUpperCase()
+                                        : ""
+                                    }
+                                    onChange={(e) =>
+                                      setRowDraft({
+                                        ...rowDraft,
+                                        correct_raw: e.target.value,
+                                      })
+                                    }
+                                    disabled={isPending}
+                                    className="min-h-[44px] w-full rounded-[10px] border border-line bg-white px-3 py-2 text-base text-ink focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/25"
+                                  >
+                                    <option value="">Select</option>
+                                    {MCQ_OPTIONS.map((opt) => (
+                                      <option key={opt} value={opt}>
+                                        {opt}
+                                      </option>
+                                    ))}
+                                  </select>
+                                </div>
+                              </div>
+
+                              <div className="flex flex-wrap items-center justify-end gap-2">
+                                <Button
+                                  type="button"
+                                  variant="secondary"
+                                  disabled={isPending}
+                                  onClick={handleCancelEdit}
+                                >
+                                  Cancel
+                                </Button>
+                                <Button
+                                  type="button"
+                                  variant="primary"
+                                  disabled={isPending}
+                                  onClick={() =>
+                                    handleSaveRowEdit(row.spreadsheetRow)
+                                  }
+                                >
+                                  Save row
+                                </Button>
+                              </div>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    }
+
                     return (
                       <tr
                         key={row.spreadsheetRow}
@@ -259,12 +517,54 @@ export function BulkQuestionUploadCard({
                             </Badge>
                           )}
                         </td>
+                        <td className="whitespace-nowrap px-3 py-2 text-right">
+                          <div className="inline-flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              aria-label={`Edit row ${row.spreadsheetRow}`}
+                              title="Edit row"
+                              disabled={isPending}
+                              onClick={() => handleStartEdit(row)}
+                              className={cn(
+                                "inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-[10px] border border-line bg-white text-ink transition-colors hover:bg-bg",
+                                "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent",
+                                "disabled:cursor-not-allowed disabled:opacity-50"
+                              )}
+                            >
+                              <PencilIcon />
+                            </button>
+
+                            <button
+                              type="button"
+                              aria-label={`Remove row ${row.spreadsheetRow}`}
+                              title="Remove row"
+                              disabled={isPending}
+                              onClick={() =>
+                                handleRemoveRow(row.spreadsheetRow)
+                              }
+                              className={cn(
+                                "inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-[10px] border border-line bg-white text-accent transition-colors hover:bg-accent/5",
+                                "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent",
+                                "disabled:cursor-not-allowed disabled:opacity-50"
+                              )}
+                            >
+                              <TrashIcon />
+                            </button>
+                          </div>
+                        </td>
                       </tr>
                     );
                   })}
                 </tbody>
               </table>
             </div>
+          ) : null}
+
+          {editingRowNumber !== null ? (
+            <p className="text-xs font-medium text-muted">
+              Finish saving or cancelling the row edit above before confirming
+              import.
+            </p>
           ) : null}
 
           {canImport ? (

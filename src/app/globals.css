@@ -53,4 +53,14 @@
   html[data-printing-slip="true"] [data-slip-actions="true"] {
     display: none !important;
   }
+
+  html[data-exam-active="true"] body * {
+    display: none !important;
+  }
+}
+
+.exam-lockdown {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
 }

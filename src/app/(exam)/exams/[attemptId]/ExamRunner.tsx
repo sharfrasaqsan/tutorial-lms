@@ -9,6 +9,7 @@ import {
 } from "@/lib/exams/option-shuffle";
 import type { McqOption } from "@/lib/exams/status";
 import {
+  recordAttemptViolationAction,
   saveExamAnswerAction,
   submitExamAttemptAction,
 } from "@/lib/student/exams-actions";
@@ -24,6 +25,7 @@ export interface ExamRunnerProps {
   shuffleSeed: number;
   deadlineAtIso: string;
   serverNowMs: number;
+  initialViolationCount: number;
   questions: LiveExamQuestionPayload[];
 }
 
@@ -55,6 +57,7 @@ export function ExamRunner({
   shuffleSeed,
   deadlineAtIso,
   serverNowMs,
+  initialViolationCount,
   questions,
 }: ExamRunnerProps) {
   const router = useRouter();
@@ -114,6 +117,10 @@ export function ExamRunner({
   const [isAutoSubmitting, setIsAutoSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [timerAnnouncement, setTimerAnnouncement] = useState("");
+  const [violationCount, setViolationCount] = useState(initialViolationCount);
+  const [lockdownWarning, setLockdownWarning] = useState<string | null>(null);
+  const [isFullscreenBlocked, setIsFullscreenBlocked] = useState(false);
+  const [isPrivacyCurtainActive, setIsPrivacyCurtainActive] = useState(false);
 
   const seqCounterRef = useRef(0);
   const pendingMapRef = useRef<Map<string, PendingSaveEntry>>(new Map());
@@ -123,6 +130,8 @@ export function ExamRunner({
   const autoSubmitTriggeredRef = useRef(false);
   const announcedFiveMinRef = useRef(remainingSeconds <= 300);
   const announcedOneMinRef = useRef(remainingSeconds <= 60);
+  const wasInFullscreenRef = useRef(false);
+  const lastViolationAtRef = useRef(0);
 
   const syncQueueState = useCallback(() => {
     const entries = Array.from(pendingMapRef.current.values());
@@ -272,11 +281,51 @@ export function ExamRunner({
       }
       retryTimersRef.current.clear();
       pendingMapRef.current.clear();
+      delete document.documentElement.dataset.examActive;
+      if (document.fullscreenElement) {
+        void document.exitFullscreen().catch(() => {});
+      }
 
       router.replace(`/exams/${attemptId}/result`);
     },
     [attemptId, flushAllPending, router]
   );
+
+  const triggerViolation = useCallback(
+    (reason: string, warningText: string) => {
+      if (finalizedRef.current) return;
+      const now = Date.now();
+      if (now - lastViolationAtRef.current < 1500) return;
+      lastViolationAtRef.current = now;
+
+      setLockdownWarning(warningText);
+      setViolationCount((prev) => prev + 1);
+      void recordAttemptViolationAction(attemptId, reason).then((res) => {
+        if (res.ok && typeof res.violationCount === "number") {
+          setViolationCount(res.violationCount);
+        }
+      });
+    },
+    [attemptId]
+  );
+
+  const enterFullscreen = useCallback(async () => {
+    const el = document.documentElement as HTMLElement & {
+      webkitRequestFullscreen?: () => Promise<void> | void;
+    };
+    try {
+      if (typeof el.requestFullscreen === "function") {
+        await el.requestFullscreen();
+      } else if (typeof el.webkitRequestFullscreen === "function") {
+        await el.webkitRequestFullscreen();
+      }
+      wasInFullscreenRef.current = true;
+      setIsFullscreenBlocked(false);
+      setIsPrivacyCurtainActive(false);
+    } catch {
+      // Browser blocked or unsupported (e.g. iOS Safari)
+    }
+  }, []);
 
   // Server-vs-device clock offset timer (immune to wrong device clock & backward tampering)
   useEffect(() => {
@@ -381,6 +430,167 @@ export function ExamRunner({
     return () => window.removeEventListener("popstate", handlePopState);
   }, []);
 
+  // Strict exam lockdown: fullscreen, privacy curtain on blur/tab-switch,
+  // anti-copy/paste/right-click, anti-print, and screenshot/devtools shortcut block.
+  useEffect(() => {
+    const root = document.documentElement;
+    root.dataset.examActive = "true";
+
+    const docWithWebkit = document as Document & {
+      webkitFullscreenElement?: Element | null;
+    };
+    const elemWithWebkit = root as HTMLElement & {
+      webkitRequestFullscreen?: () => Promise<void> | void;
+    };
+    const supportsFullscreen =
+      typeof elemWithWebkit.requestFullscreen === "function" ||
+      typeof elemWithWebkit.webkitRequestFullscreen === "function";
+
+    const getFullscreenElement = () =>
+      document.fullscreenElement ?? docWithWebkit.webkitFullscreenElement ?? null;
+
+    if (supportsFullscreen) {
+      if (getFullscreenElement()) {
+        wasInFullscreenRef.current = true;
+      } else {
+        setIsFullscreenBlocked(true);
+      }
+    }
+
+    function handleFullscreenChange() {
+      if (finalizedRef.current || !supportsFullscreen) return;
+      const inFs = Boolean(getFullscreenElement());
+      if (inFs) {
+        wasInFullscreenRef.current = true;
+        setIsFullscreenBlocked(false);
+        return;
+      }
+
+      if (wasInFullscreenRef.current) {
+        setIsFullscreenBlocked(true);
+        triggerViolation(
+          "fullscreen_exit",
+          "Warning: Exiting fullscreen is not allowed and has been recorded."
+        );
+      }
+    }
+
+    function handleVisibilityChange() {
+      if (finalizedRef.current) return;
+      if (document.hidden) {
+        setIsPrivacyCurtainActive(true);
+        triggerViolation(
+          "tab_switch",
+          "Warning: Switching tabs or apps during an exam is recorded."
+        );
+      }
+    }
+
+    function handleWindowBlur() {
+      if (finalizedRef.current) return;
+      setIsPrivacyCurtainActive(true);
+      triggerViolation(
+        "window_blur",
+        "Warning: Leaving the exam window or taking a screenshot is recorded."
+      );
+    }
+
+    function handleWindowFocus() {
+      if (!document.hidden) {
+        setIsPrivacyCurtainActive(false);
+      }
+    }
+
+    function preventClipboardOrMenu(event: Event) {
+      event.preventDefault();
+    }
+
+    function handleLockdownKeys(event: KeyboardEvent) {
+      const key = event.key.toLowerCase();
+      const hasMod = event.ctrlKey || event.metaKey;
+
+      const isScreenshotKey =
+        event.key === "PrintScreen" ||
+        (event.metaKey && event.shiftKey && (key === "s" || key === "3" || key === "4" || key === "5"));
+
+      if (isScreenshotKey) {
+        event.preventDefault();
+        setIsPrivacyCurtainActive(true);
+        try {
+          void navigator.clipboard?.writeText?.("");
+        } catch {
+          // Ignore clipboard permission errors
+        }
+        triggerViolation(
+          "screenshot_key",
+          "Warning: Screenshot shortcuts are blocked and have been recorded."
+        );
+        return;
+      }
+
+      const isDevToolsShortcut =
+        event.key === "F12" ||
+        (hasMod && event.shiftKey && (key === "i" || key === "j" || key === "c"));
+
+      const isBlockedClipboardOrPrint =
+        hasMod &&
+        (key === "c" ||
+          key === "x" ||
+          key === "v" ||
+          key === "p" ||
+          key === "s" ||
+          key === "u" ||
+          key === "a");
+
+      if (isDevToolsShortcut || isBlockedClipboardOrPrint) {
+        event.preventDefault();
+        event.stopPropagation();
+        if (isDevToolsShortcut) {
+          triggerViolation(
+            "devtools_shortcut",
+            "Warning: Developer tools shortcuts are blocked during exams."
+          );
+        }
+      }
+    }
+
+    document.addEventListener("fullscreenchange", handleFullscreenChange);
+    document.addEventListener("webkitfullscreenchange", handleFullscreenChange);
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    window.addEventListener("blur", handleWindowBlur);
+    window.addEventListener("focus", handleWindowFocus);
+    document.addEventListener("copy", preventClipboardOrMenu);
+    document.addEventListener("cut", preventClipboardOrMenu);
+    document.addEventListener("paste", preventClipboardOrMenu);
+    document.addEventListener("contextmenu", preventClipboardOrMenu);
+    document.addEventListener("dragstart", preventClipboardOrMenu);
+    window.addEventListener("keydown", handleLockdownKeys, { capture: true });
+    window.addEventListener("keyup", handleLockdownKeys, { capture: true });
+
+    return () => {
+      delete root.dataset.examActive;
+      document.removeEventListener("fullscreenchange", handleFullscreenChange);
+      document.removeEventListener(
+        "webkitfullscreenchange",
+        handleFullscreenChange
+      );
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+      window.removeEventListener("blur", handleWindowBlur);
+      window.removeEventListener("focus", handleWindowFocus);
+      document.removeEventListener("copy", preventClipboardOrMenu);
+      document.removeEventListener("cut", preventClipboardOrMenu);
+      document.removeEventListener("paste", preventClipboardOrMenu);
+      document.removeEventListener("contextmenu", preventClipboardOrMenu);
+      document.removeEventListener("dragstart", preventClipboardOrMenu);
+      window.removeEventListener("keydown", handleLockdownKeys, {
+        capture: true,
+      });
+      window.removeEventListener("keyup", handleLockdownKeys, {
+        capture: true,
+      });
+    };
+  }, [triggerViolation]);
+
   function handleSelectOption(
     questionId: string,
     displayedOption: ShuffledDisplayOption
@@ -479,7 +689,7 @@ export function ExamRunner({
   const isLowTime = remainingSeconds <= 120;
 
   return (
-    <div className="flex min-h-dvh flex-col">
+    <div className="exam-lockdown flex min-h-dvh flex-col">
       <div role="status" aria-live="polite" className="sr-only">
         {timerAnnouncement}
       </div>
@@ -549,6 +759,24 @@ export function ExamRunner({
             style={{ width: `${progressPercent}%` }}
           />
         </div>
+
+        {/* Visible lockdown / violation warning */}
+        {lockdownWarning || violationCount > 0 ? (
+          <div
+            role="alert"
+            className="border-t border-accent bg-accent/10 px-4 py-2 text-ink"
+          >
+            <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-2 text-xs sm:text-sm">
+              <span className="font-semibold text-accent">
+                {lockdownWarning ??
+                  "Strict exam mode active: do not leave fullscreen or switch tabs."}
+              </span>
+              <span className="font-display text-xs font-bold text-ink">
+                Violations recorded: {violationCount}
+              </span>
+            </div>
+          </div>
+        ) : null}
 
         {/* Visible retry warning whenever a save failed */}
         {hasRetryWarning ? (
@@ -785,10 +1013,63 @@ export function ExamRunner({
           onStay={() => setShowLeaveDialog(false)}
           onLeave={() => {
             finalizedRef.current = true;
+            delete document.documentElement.dataset.examActive;
+            if (document.fullscreenElement) {
+              void document.exitFullscreen().catch(() => {});
+            }
             setShowLeaveDialog(false);
             router.push("/exams");
           }}
         />
+      ) : null}
+
+      {(isFullscreenBlocked || isPrivacyCurtainActive) && !isAutoSubmitting ? (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="exam-lockdown-overlay-title"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-ink/95 p-4 backdrop-blur-md"
+        >
+          <Card className="w-full max-w-md text-center">
+            <p className="font-display text-xs font-semibold uppercase tracking-[0.14em] text-accent">
+              Strict Exam Mode
+            </p>
+            <h2
+              id="exam-lockdown-overlay-title"
+              className="mt-2 text-xl font-semibold text-ink"
+            >
+              {isFullscreenBlocked
+                ? "Fullscreen mode required"
+                : "Exam content hidden"}
+            </h2>
+            <p className="mt-2 text-sm text-muted">
+              {isFullscreenBlocked
+                ? "You must stay in fullscreen mode while attempting this exam. Your timer is still running."
+                : "Return to the exam window to continue. Tab switches, app switches, and screenshot attempts are recorded."}
+            </p>
+            {violationCount > 0 ? (
+              <p className="mt-2 text-xs font-semibold text-accent">
+                Violations recorded: {violationCount}
+              </p>
+            ) : null}
+            <div className="mt-5 flex justify-center">
+              <Button
+                variant="primary"
+                onClick={() => {
+                  if (isFullscreenBlocked) {
+                    void enterFullscreen();
+                  } else {
+                    setIsPrivacyCurtainActive(false);
+                  }
+                }}
+              >
+                {isFullscreenBlocked
+                  ? "Return to fullscreen"
+                  : "Resume exam"}
+              </Button>
+            </div>
+          </Card>
+        </div>
       ) : null}
     </div>
   );

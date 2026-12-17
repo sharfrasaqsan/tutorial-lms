@@ -28,6 +28,7 @@ Run the SQL files in order inside the **Supabase Dashboard -> SQL Editor** (past
 5. `supabase/migrations/20261213000005_admin_exam_questions_rpc.sql` — Creates transactional admin RPCs (`admin_save_exam_question`, `admin_delete_exam_question`, `admin_import_exam_questions`) so `questions` and `question_keys` are always written or replaced atomically in a single Postgres transaction while enforcing draft/no-attempt locks.
 6. `supabase/migrations/20261213000006_student_exam_question_counts_rpc.sql` — Creates `get_published_exam_question_counts(uuid[])` (`SECURITY DEFINER`) so enrolled students can read question counts for published exams without direct `SELECT` on `public.questions` or using the service-role key.
 7. `supabase/migrations/20261213000007_perf_indexes.sql` — Adds partial and composite indexes for published exams, recent submissions, paper marks ordering, and latest notes.
+8. `supabase/migrations/20261217000008_exam_lockdown_violations.sql` — Adds `violation_count` on `public.attempts` and the `record_attempt_violation` RPC.
 
 For end-to-end verification, see [docs/TESTING.md](docs/TESTING.md) and the transactional RLS/RPC proof script at `supabase/tests/rls_and_rpc_security_tests.sql`.
 

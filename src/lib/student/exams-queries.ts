@@ -335,6 +335,7 @@ export async function fetchLiveAttemptSessionData(attemptId: string): Promise<
       shuffleSeed: number;
       deadlineAtIso: string;
       serverNowMs: number;
+      initialViolationCount: number;
       questions: LiveExamQuestionPayload[];
     }
 > {
@@ -343,7 +344,7 @@ export async function fetchLiveAttemptSessionData(attemptId: string): Promise<
   const { data: attempt, error: attemptError } = await supabase
     .from("attempts")
     .select(
-      "id, exam_id, deadline_at, submitted_at, shuffle_seed, exams(id, title, classes(name))"
+      "id, exam_id, deadline_at, submitted_at, shuffle_seed, violation_count, exams(id, title, classes(name))"
     )
     .eq("id", attemptId)
     .maybeSingle<{
@@ -352,6 +353,7 @@ export async function fetchLiveAttemptSessionData(attemptId: string): Promise<
       deadline_at: string;
       submitted_at: string | null;
       shuffle_seed: number;
+      violation_count: number;
       exams: {
         id: string;
         title: string;
@@ -436,6 +438,7 @@ export async function fetchLiveAttemptSessionData(attemptId: string): Promise<
     shuffleSeed: attempt.shuffle_seed,
     deadlineAtIso: authoritativeDeadline,
     serverNowMs,
+    initialViolationCount: attempt.violation_count ?? 0,
     questions,
   };
 }

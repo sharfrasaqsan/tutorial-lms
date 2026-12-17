@@ -1,7 +1,13 @@
 import Papa from "papaparse";
 import * as XLSX from "xlsx";
-import type { QuestionDraftInput } from "@/lib/admin/exams-actions";
-import type { McqOption } from "./status";
+import {
+  rebuildBulkParseResult,
+  validatePreviewRow,
+  type BulkParseResult,
+  type PreviewQuestionRow,
+} from "./bulk-validation";
+
+export type { BulkParseResult, PreviewQuestionRow } from "./bulk-validation";
 
 export const TEMPLATE_COLUMNS = [
   "question",
@@ -11,25 +17,6 @@ export const TEMPLATE_COLUMNS = [
   "option_d",
   "correct",
 ] as const;
-
-export interface PreviewQuestionRow {
-  spreadsheetRow: number;
-  position: number;
-  question_text: string;
-  option_a: string;
-  option_b: string;
-  option_c: string;
-  option_d: string;
-  correct_raw: string;
-  correct_option: McqOption | null;
-  errors: string[];
-}
-
-export interface BulkParseResult {
-  rows: PreviewQuestionRow[];
-  validInputs: QuestionDraftInput[];
-  errors: string[];
-}
 
 export function downloadQuestionsTemplate(): void {
   const sampleData: string[][] = [
@@ -173,8 +160,6 @@ export async function parseAndValidateQuestionsFile(
   const correctIdx = colIndex.get("correct")!;
 
   const rows: PreviewQuestionRow[] = [];
-  const validInputs: QuestionDraftInput[] = [];
-  const allErrors: string[] = [];
 
   for (let i = 1; i < matrix.length; i += 1) {
     const spreadsheetRow = i + 1;
@@ -199,84 +184,25 @@ export async function parseAndValidateQuestionsFile(
       continue;
     }
 
-    const rowErrors: string[] = [];
-
-    if (!question_text) {
-      rowErrors.push(`Row ${spreadsheetRow}: question is empty`);
-    }
-    if (!option_a) {
-      rowErrors.push(`Row ${spreadsheetRow}: option_a is empty`);
-    }
-    if (!option_b) {
-      rowErrors.push(`Row ${spreadsheetRow}: option_b is empty`);
-    }
-    if (!option_c) {
-      rowErrors.push(`Row ${spreadsheetRow}: option_c is empty`);
-    }
-    if (!option_d) {
-      rowErrors.push(`Row ${spreadsheetRow}: option_d is empty`);
-    }
-
-    const nonEmptyOptions = [option_a, option_b, option_c, option_d]
-      .filter((opt) => opt.length > 0)
-      .map((opt) => opt.toLowerCase());
-
-    if (new Set(nonEmptyOptions).size !== nonEmptyOptions.length) {
-      rowErrors.push(`Row ${spreadsheetRow}: duplicate options`);
-    }
-
-    const upperCorrect = correct_raw.toUpperCase();
-    const isValidCorrect =
-      upperCorrect === "A" ||
-      upperCorrect === "B" ||
-      upperCorrect === "C" ||
-      upperCorrect === "D";
-
-    if (!isValidCorrect) {
-      rowErrors.push(
-        `Row ${spreadsheetRow}: correct must be A, B, C or D`
-      );
-    }
-
-    const correct_option: McqOption | null = isValidCorrect
-      ? (upperCorrect as McqOption)
-      : null;
-
-    const position = rows.length + 1;
-    rows.push({
-      spreadsheetRow,
-      position,
-      question_text,
-      option_a,
-      option_b,
-      option_c,
-      option_d,
-      correct_raw,
-      correct_option,
-      errors: rowErrors,
-    });
-
-    if (rowErrors.length > 0) {
-      allErrors.push(...rowErrors);
-    } else if (correct_option !== null) {
-      validInputs.push({
+    rows.push(
+      validatePreviewRow(spreadsheetRow, rows.length + 1, {
         question_text,
         option_a,
         option_b,
         option_c,
         option_d,
-        correct_option,
-      });
-    }
+        correct_raw,
+      })
+    );
   }
 
   if (rows.length === 0) {
-    allErrors.push("No question rows found beneath Row 1.");
+    return {
+      rows: [],
+      validInputs: [],
+      errors: ["No question rows found beneath Row 1."],
+    };
   }
 
-  return {
-    rows,
-    validInputs: allErrors.length === 0 ? validInputs : [],
-    errors: allErrors,
-  };
+  return rebuildBulkParseResult(rows);
 }
