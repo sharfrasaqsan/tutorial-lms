@@ -1,13 +1,12 @@
 import { Suspense } from "react";
 import type { Metadata } from "next";
-import { NavIcon } from "@/components/layout/NavIcons";
-import { EmptyState, ListSkeleton, PageHeader } from "@/components/ui";
+import { ListSkeleton, PageHeader } from "@/components/ui";
 import { requireAdmin } from "@/lib/auth/session";
 import { COLLEGE_NAME } from "@/lib/constants";
 import { createClient } from "@/lib/supabase/server";
 import { getCurrentColomboYear } from "@/lib/utils/datetime";
-import { ClassRowCard, type ClassListItem } from "./ClassRowCard";
-import { CreateClassForm } from "./CreateClassForm";
+import { ClassesTabs, type ClassesTab } from "./ClassesTabs";
+import type { ClassListItem } from "./ClassRowCard";
 
 export const metadata: Metadata = {
   title: `Classes — ${COLLEGE_NAME}`,
@@ -21,9 +20,14 @@ interface RawClassRow {
   exams: Array<{ count: number }> | null;
 }
 
-async function ClassesContent() {
+async function ClassesContent({
+  searchParams,
+}: {
+  searchParams: Promise<{ tab?: string }>;
+}) {
   await requireAdmin();
-  const supabase = await createClient();
+  const [{ tab }, supabase] = await Promise.all([searchParams, createClient()]);
+  const initialTab: ClassesTab = tab === "create" ? "create" : "list";
 
   const { data, error } = await supabase
     .from("classes")
@@ -47,27 +51,19 @@ async function ClassesContent() {
   }));
 
   return (
-    <div className="flex flex-col gap-6">
-      <CreateClassForm defaultYear={defaultYear} />
-
-      {classes.length === 0 ? (
-        <EmptyState
-          icon={<NavIcon name="classes" />}
-          title="No classes created yet"
-          description="Create your first class above (for example, Grade 10 Science) to begin enrolling students."
-        />
-      ) : (
-        <div className="flex flex-col gap-3">
-          {classes.map((item) => (
-            <ClassRowCard key={item.id} item={item} />
-          ))}
-        </div>
-      )}
-    </div>
+    <ClassesTabs
+      initialTab={initialTab}
+      classes={classes}
+      defaultYear={defaultYear}
+    />
   );
 }
 
-export default function AdminClassesPage() {
+export default function AdminClassesPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ tab?: string }>;
+}) {
   return (
     <>
       <PageHeader
@@ -76,7 +72,7 @@ export default function AdminClassesPage() {
         description="Create, rename, and organize classes by academic year, and manage student enrollments."
       />
       <Suspense fallback={<ListSkeleton rows={3} label="Loading classes" />}>
-        <ClassesContent />
+        <ClassesContent searchParams={searchParams} />
       </Suspense>
     </>
   );

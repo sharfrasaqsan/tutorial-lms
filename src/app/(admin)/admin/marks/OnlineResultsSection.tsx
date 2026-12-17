@@ -4,8 +4,19 @@ import { useId, useMemo, useState, useTransition } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { NavIcon } from "@/components/layout/NavIcons";
-import { Badge, Button, Card, EmptyState, Input, type BadgeVariant } from "@/components/ui";
+import {
+  Badge,
+  Button,
+  Card,
+  EmptyState,
+  Input,
+  paginateItems,
+  Pagination,
+  type BadgeVariant,
+} from "@/components/ui";
 import { reopenAttemptAction } from "@/lib/admin/marks-actions";
+
+const ONLINE_RESULTS_PAGE_SIZE = 25;
 import type {
   AttemptStatusLabel,
   ExamOptionSummary,
@@ -50,6 +61,7 @@ export function OnlineResultsSection({
   const examSelectId = useId();
   const sortSelectId = useId();
   const [sortMode, setSortMode] = useState<SortMode>("name_asc");
+  const [page, setPage] = useState(1);
   const [reopenTarget, setReopenTarget] = useState<OnlineExamStudentRow | null>(
     null
   );
@@ -86,7 +98,70 @@ export function OnlineResultsSection({
     return copy;
   }, [rows, sortMode]);
 
+  const pagedRows = useMemo(
+    () => paginateItems(sortedRows, page, ONLINE_RESULTS_PAGE_SIZE),
+    [sortedRows, page]
+  );
+
+  const { rankedList, rankByStudentId, topThree, lastThree } = useMemo(() => {
+    const graded = rows
+      .filter((row) => row.percentage !== null)
+      .sort((a, b) => {
+        const diff = (b.percentage ?? 0) - (a.percentage ?? 0);
+        if (diff !== 0) return diff;
+        return a.fullName.localeCompare(b.fullName);
+      });
+
+    let currentRank = 1;
+    const list: Array<{ row: OnlineExamStudentRow; rank: number }> = [];
+    for (let index = 0; index < graded.length; index += 1) {
+      const row = graded[index];
+      if (!row) continue;
+      if (index > 0) {
+        const prev = graded[index - 1];
+        if (prev && row.percentage !== prev.percentage) {
+          currentRank = index + 1;
+        }
+      }
+      list.push({ row, rank: currentRank });
+    }
+
+    const rankMap = new Map<string, number>();
+    for (const entry of list) {
+      rankMap.set(entry.row.studentId, entry.rank);
+    }
+
+    return {
+      rankedList: list,
+      rankByStudentId: rankMap,
+      topThree: list.slice(0, 3),
+      lastThree: [...list].reverse().slice(0, 3),
+    };
+  }, [rows]);
+
+  const topThreeIds = useMemo(
+    () => new Set(topThree.map((entry) => entry.row.studentId)),
+    [topThree]
+  );
+  const lastThreeIds = useMemo(
+    () => new Set(lastThree.map((entry) => entry.row.studentId)),
+    [lastThree]
+  );
+  const maxRank = rankedList[rankedList.length - 1]?.rank ?? 0;
+
+  function rankBadgeVariant(studentId: string, rank: number): BadgeVariant {
+    if (rankedList.length > 3) {
+      if (topThreeIds.has(studentId)) return "teal";
+      if (lastThreeIds.has(studentId)) return "accent";
+      return "neutral";
+    }
+    if (rank === 1) return "teal";
+    if (rankedList.length > 1 && rank === maxRank) return "accent";
+    return "neutral";
+  }
+
   function handleExamChange(nextExamId: string) {
+    setPage(1);
     setStatusMessage(null);
     router.push(`/admin/marks?tab=online&examId=${encodeURIComponent(nextExamId)}`);
   }
@@ -95,6 +170,7 @@ export function OnlineResultsSection({
     if (!selectedExam) return;
 
     const header = [
+      "Rank",
       "Student ID",
       "Name",
       "Status",
@@ -107,8 +183,10 @@ export function OnlineResultsSection({
 
     const lines = [
       header.map(escapeCsvCell).join(","),
-      ...sortedRows.map((row) =>
-        [
+      ...sortedRows.map((row) => {
+        const rank = rankByStudentId.get(row.studentId);
+        return [
+          rank !== undefined ? String(rank) : "",
           row.studentCode,
           row.fullName,
           row.status,
@@ -119,8 +197,8 @@ export function OnlineResultsSection({
           row.submittedAtLabel === "—" ? "" : row.submittedAtLabel,
         ]
           .map(escapeCsvCell)
-          .join(",")
-      ),
+          .join(",");
+      }),
     ];
 
     const csvContent = "\uFEFF" + lines.join("\r\n");
@@ -213,7 +291,10 @@ export function OnlineResultsSection({
             <select
               id={sortSelectId}
               value={sortMode}
-              onChange={(e) => setSortMode(e.target.value as SortMode)}
+              onChange={(e) => {
+                setPage(1);
+                setSortMode(e.target.value as SortMode);
+              }}
               className="min-h-[44px] w-full rounded-[10px] border border-line bg-white px-3.5 py-2.5 text-base text-ink focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/25"
             >
               <option value="name_asc">Name (A–Z)</option>
@@ -267,6 +348,90 @@ export function OnlineResultsSection({
         ) : null}
       </Card>
 
+      {rankedList.length > 0 ? (
+        <div className="grid gap-4 md:grid-cols-2">
+          <Card className="flex flex-col gap-3">
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="font-display text-base font-semibold text-ink">
+                Top 3 rankings
+              </h2>
+              <Badge variant="teal">1st – 3rd</Badge>
+            </div>
+            <ul className="divide-y divide-line">
+              {topThree.map(({ row, rank }) => (
+                <li
+                  key={`top-${row.studentId}`}
+                  className="flex items-center justify-between gap-3 py-2.5 first:pt-0 last:pb-0"
+                >
+                  <div className="flex min-w-0 items-center gap-3">
+                    <Badge variant="teal">#{rank}</Badge>
+                    <div className="min-w-0">
+                      <Link
+                        href={`/admin/students/${row.studentId}`}
+                        className="block truncate text-sm font-medium text-ink hover:text-accent hover:underline"
+                      >
+                        {row.fullName}
+                      </Link>
+                      <p className="text-xs text-muted">{row.studentCode}</p>
+                    </div>
+                  </div>
+                  <div className="shrink-0 text-right">
+                    <p className="font-display text-base font-bold text-teal">
+                      {row.percentageLabel}
+                    </p>
+                    <p className="text-xs text-muted">
+                      {row.correctCount !== null && row.totalQuestions !== null
+                        ? `${row.correctCount} / ${row.totalQuestions}`
+                        : "—"}
+                    </p>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </Card>
+
+          <Card className="flex flex-col gap-3">
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="font-display text-base font-semibold text-ink">
+                Last 3 rankings
+              </h2>
+              <Badge variant="accent">Lowest 3</Badge>
+            </div>
+            <ul className="divide-y divide-line">
+              {lastThree.map(({ row, rank }) => (
+                <li
+                  key={`last-${row.studentId}`}
+                  className="flex items-center justify-between gap-3 py-2.5 first:pt-0 last:pb-0"
+                >
+                  <div className="flex min-w-0 items-center gap-3">
+                    <Badge variant="accent">#{rank}</Badge>
+                    <div className="min-w-0">
+                      <Link
+                        href={`/admin/students/${row.studentId}`}
+                        className="block truncate text-sm font-medium text-ink hover:text-accent hover:underline"
+                      >
+                        {row.fullName}
+                      </Link>
+                      <p className="text-xs text-muted">{row.studentCode}</p>
+                    </div>
+                  </div>
+                  <div className="shrink-0 text-right">
+                    <p className="font-display text-base font-bold text-accent">
+                      {row.percentageLabel}
+                    </p>
+                    <p className="text-xs text-muted">
+                      {row.correctCount !== null && row.totalQuestions !== null
+                        ? `${row.correctCount} / ${row.totalQuestions}`
+                        : "—"}
+                    </p>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </Card>
+        </div>
+      ) : null}
+
       {sortedRows.length === 0 ? (
         <EmptyState
           icon={<NavIcon name="students" />}
@@ -280,6 +445,7 @@ export function OnlineResultsSection({
             <table className="w-full border-collapse text-left text-sm">
               <thead>
                 <tr className="border-b border-line bg-bg text-xs font-semibold uppercase tracking-wider text-muted">
+                  <th className="px-5 py-3">Rank</th>
                   <th className="px-5 py-3">Student ID</th>
                   <th className="px-5 py-3">Name</th>
                   <th className="px-5 py-3">Status</th>
@@ -291,8 +457,19 @@ export function OnlineResultsSection({
                 </tr>
               </thead>
               <tbody className="divide-y divide-line">
-                {sortedRows.map((row) => (
+                {pagedRows.map((row) => {
+                  const rank = rankByStudentId.get(row.studentId);
+                  return (
                   <tr key={row.studentId} className="hover:bg-bg/60">
+                    <td className="whitespace-nowrap px-5 py-3.5">
+                      {rank !== undefined ? (
+                        <Badge variant={rankBadgeVariant(row.studentId, rank)}>
+                          #{rank}
+                        </Badge>
+                      ) : (
+                        <span className="text-muted">—</span>
+                      )}
+                    </td>
                     <td className="whitespace-nowrap px-5 py-3.5 font-display font-semibold text-ink">
                       {row.studentCode}
                     </td>
@@ -348,18 +525,26 @@ export function OnlineResultsSection({
                       )}
                     </td>
                   </tr>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
           </div>
 
           {/* Phone Stacked Cards */}
           <ul className="divide-y divide-line md:hidden">
-            {sortedRows.map((row) => (
+            {pagedRows.map((row) => {
+              const rank = rankByStudentId.get(row.studentId);
+              return (
               <li key={row.studentId} className="flex flex-col gap-3 p-4">
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
+                      {rank !== undefined ? (
+                        <Badge variant={rankBadgeVariant(row.studentId, rank)}>
+                          #{rank}
+                        </Badge>
+                      ) : null}
                       <span className="font-display text-sm font-semibold text-ink">
                         {row.studentCode}
                       </span>
@@ -406,8 +591,16 @@ export function OnlineResultsSection({
                   </Button>
                 ) : null}
               </li>
-            ))}
+              );
+            })}
           </ul>
+          <Pagination
+            currentPage={page}
+            totalItems={sortedRows.length}
+            pageSize={ONLINE_RESULTS_PAGE_SIZE}
+            onPageChange={setPage}
+            itemLabel="students"
+          />
         </Card>
       )}
 

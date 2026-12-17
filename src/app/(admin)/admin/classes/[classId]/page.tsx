@@ -7,15 +7,9 @@ import { requireAdmin } from "@/lib/auth/session";
 import { COLLEGE_NAME } from "@/lib/constants";
 import { createClient } from "@/lib/supabase/server";
 import { isValidUuid } from "@/lib/utils/uuid";
-import {
-  AddStudentsToClassCard,
-  type CandidateStudent,
-} from "./AddStudentsToClassCard";
-import { ClassSettingsCard } from "./ClassSettingsCard";
-import {
-  EnrolledStudentsCard,
-  type EnrolledStudentRow,
-} from "./EnrolledStudentsCard";
+import type { CandidateStudent } from "./AddStudentsToClassCard";
+import { ClassDetailTabs, type ClassDetailTab } from "./ClassDetailTabs";
+import type { EnrolledStudentRow } from "./EnrolledStudentsCard";
 
 export const metadata: Metadata = {
   title: `Class Details — ${COLLEGE_NAME}`,
@@ -39,11 +33,19 @@ interface EnrollmentJoinRow {
 
 async function ClassDetailContent({
   params,
+  searchParams,
 }: {
   params: Promise<{ classId: string }>;
+  searchParams: Promise<{ tab?: string }>;
 }) {
   await requireAdmin();
-  const { classId } = await params;
+  const [{ classId }, resolvedSearchParams] = await Promise.all([
+    params,
+    searchParams,
+  ]);
+  const rawTab = resolvedSearchParams.tab;
+  const initialTab: ClassDetailTab =
+    rawTab === "add" || rawTab === "settings" ? rawTab : "enrolled";
 
   if (!isValidUuid(classId)) {
     notFound();
@@ -115,26 +117,24 @@ async function ClassDetailContent({
         />
       </div>
 
-      <ClassSettingsCard
+      <ClassDetailTabs
+        initialTab={initialTab}
         classId={cls.id}
-        initialName={cls.name}
-        initialYear={cls.academic_year}
-      />
-
-      <AddStudentsToClassCard
-        classId={cls.id}
+        className={cls.name}
+        academicYear={cls.academic_year}
+        enrolledStudents={enrolledStudents}
         availableStudents={availableStudents}
       />
-
-      <EnrolledStudentsCard classId={cls.id} students={enrolledStudents} />
     </div>
   );
 }
 
 export default function AdminClassDetailPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ classId: string }>;
+  searchParams: Promise<{ tab?: string }>;
 }) {
   return (
     <Suspense
@@ -144,7 +144,7 @@ export default function AdminClassDetailPage({
         </div>
       }
     >
-      <ClassDetailContent params={params} />
+      <ClassDetailContent params={params} searchParams={searchParams} />
     </Suspense>
   );
 }

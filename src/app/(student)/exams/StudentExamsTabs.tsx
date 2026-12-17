@@ -3,11 +3,19 @@
 import { useState } from "react";
 import Link from "next/link";
 import { NavIcon } from "@/components/layout/NavIcons";
-import { Badge, Button, Card, EmptyState } from "@/components/ui";
+import {
+  Badge,
+  Button,
+  Card,
+  EmptyState,
+  paginateItems,
+  Pagination,
+} from "@/components/ui";
 import type { StudentExamCardItem } from "@/lib/student/exams-queries";
 import { cn } from "@/lib/utils/cn";
 
 type ExamTabKey = "open" | "upcoming" | "past";
+const STUDENT_EXAMS_PAGE_SIZE = 10;
 
 function ExamActionControl({ item }: { item: StudentExamCardItem }) {
   switch (item.actionKind) {
@@ -70,6 +78,7 @@ export function StudentExamsTabs({
     openNow.length > 0 ? "open" : upcoming.length > 0 ? "upcoming" : "past";
 
   const [activeTab, setActiveTab] = useState<ExamTabKey>(defaultTab);
+  const [page, setPage] = useState(1);
 
   const tabs: Array<{
     key: ExamTabKey;
@@ -110,6 +119,11 @@ export function StudentExamsTabs({
 
   const currentTab = tabs.find((t) => t.key === activeTab) ?? tabs[0];
   if (!currentTab) return null;
+  const pagedItems = paginateItems(
+    currentTab.items,
+    page,
+    STUDENT_EXAMS_PAGE_SIZE
+  );
 
   return (
     <div className="flex flex-col gap-5">
@@ -126,7 +140,10 @@ export function StudentExamsTabs({
               type="button"
               role="tab"
               aria-selected={active}
-              onClick={() => setActiveTab(tab.key)}
+              onClick={() => {
+                setActiveTab(tab.key);
+                setPage(1);
+              }}
               className={cn(
                 "inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-[10px] px-2.5 py-2 text-xs font-semibold transition-colors sm:text-sm",
                 "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent",
@@ -156,8 +173,9 @@ export function StudentExamsTabs({
           description={currentTab.emptyDescription}
         />
       ) : (
-        <div className="grid gap-4 md:grid-cols-2">
-          {currentTab.items.map((exam) => (
+        <div className="flex flex-col gap-4">
+          <div className="grid gap-4 md:grid-cols-2">
+            {pagedItems.map((exam) => (
             <Card
               key={exam.id}
               className="flex flex-col justify-between gap-5"
@@ -201,12 +219,32 @@ export function StudentExamsTabs({
                       {exam.questionCount}
                     </dd>
                   </div>
+                  {exam.scoreLabel ? (
+                    <div className="flex justify-between gap-2 border-t border-line pt-1.5">
+                      <dt>Result</dt>
+                      <dd className="font-display font-semibold text-teal">
+                        {exam.scoreLabel}
+                      </dd>
+                    </div>
+                  ) : null}
                 </dl>
               </div>
 
               <ExamActionControl item={exam} />
             </Card>
           ))}
+          </div>
+          {currentTab.items.length > STUDENT_EXAMS_PAGE_SIZE ? (
+            <Card className="overflow-hidden p-0">
+              <Pagination
+                currentPage={page}
+                totalItems={currentTab.items.length}
+                pageSize={STUDENT_EXAMS_PAGE_SIZE}
+                onPageChange={setPage}
+                itemLabel="exams"
+              />
+            </Card>
+          ) : null}
         </div>
       )}
     </div>

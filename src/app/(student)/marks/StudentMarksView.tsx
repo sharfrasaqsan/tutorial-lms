@@ -3,12 +3,20 @@
 import { useId, useMemo, useState } from "react";
 import Link from "next/link";
 import { NavIcon } from "@/components/layout/NavIcons";
-import { Badge, Card, EmptyState } from "@/components/ui";
+import {
+  Badge,
+  Card,
+  EmptyState,
+  paginateItems,
+  Pagination,
+} from "@/components/ui";
 import type {
   StudentClassRef,
   StudentMarkListItem,
 } from "@/lib/student/dashboard-queries";
 import { MarksProgressChart } from "./MarksProgressChart";
+
+const STUDENT_MARKS_PAGE_SIZE = 15;
 
 export function StudentMarksView({
   classes,
@@ -18,12 +26,18 @@ export function StudentMarksView({
   marks: StudentMarkListItem[];
 }) {
   const [selectedClassId, setSelectedClassId] = useState("all");
+  const [page, setPage] = useState(1);
   const selectId = useId();
 
   const filteredMarks = useMemo(() => {
     if (selectedClassId === "all") return marks;
     return marks.filter((m) => m.classId === selectedClassId);
   }, [marks, selectedClassId]);
+
+  const pagedMarks = useMemo(
+    () => paginateItems(filteredMarks, page, STUDENT_MARKS_PAGE_SIZE),
+    [filteredMarks, page]
+  );
 
   if (marks.length === 0) {
     return (
@@ -49,7 +63,10 @@ export function StudentMarksView({
             <select
               id={selectId}
               value={selectedClassId}
-              onChange={(e) => setSelectedClassId(e.target.value)}
+              onChange={(e) => {
+                setSelectedClassId(e.target.value);
+                setPage(1);
+              }}
               className="min-h-[44px] w-full rounded-[10px] border border-line bg-white px-3.5 py-2.5 text-base text-ink focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/25"
             >
               <option value="all">All classes ({marks.length})</option>
@@ -78,7 +95,10 @@ export function StudentMarksView({
           action={
             <button
               type="button"
-              onClick={() => setSelectedClassId("all")}
+              onClick={() => {
+                setSelectedClassId("all");
+                setPage(1);
+              }}
               className="inline-flex min-h-[44px] items-center justify-center rounded-[10px] border border-line bg-white px-4 py-2 text-sm font-medium text-ink hover:bg-bg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
             >
               Show all classes
@@ -88,7 +108,7 @@ export function StudentMarksView({
       ) : (
         <Card className="overflow-hidden p-0">
           <ul className="divide-y divide-line">
-            {filteredMarks.map((item) => {
+            {pagedMarks.map((item) => {
               const content = (
                 <div className="flex items-center justify-between gap-4">
                   <div className="min-w-0">
@@ -141,6 +161,13 @@ export function StudentMarksView({
               );
             })}
           </ul>
+          <Pagination
+            currentPage={page}
+            totalItems={filteredMarks.length}
+            pageSize={STUDENT_MARKS_PAGE_SIZE}
+            onPageChange={setPage}
+            itemLabel="results"
+          />
         </Card>
       )}
     </div>

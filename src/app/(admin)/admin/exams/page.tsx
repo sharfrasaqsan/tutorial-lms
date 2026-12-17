@@ -1,48 +1,41 @@
 import { Suspense } from "react";
 import type { Metadata } from "next";
-import { NavIcon } from "@/components/layout/NavIcons";
-import { EmptyState, ListSkeleton, PageHeader } from "@/components/ui";
+import { ListSkeleton, PageHeader } from "@/components/ui";
 import { fetchAdminExamsListData } from "@/lib/admin/exams-queries";
 import { requireAdmin } from "@/lib/auth/session";
 import { COLLEGE_NAME } from "@/lib/constants";
-import { CreateExamCard } from "./CreateExamCard";
-import { ExamListRowCard } from "./ExamListRowCard";
+import { AdminExamsTabs, type AdminExamsTab } from "./AdminExamsTabs";
 
 export const metadata: Metadata = {
   title: `Exams — ${COLLEGE_NAME}`,
 };
 
-async function AdminExamsContent() {
+async function AdminExamsContent({
+  searchParams,
+}: {
+  searchParams: Promise<{ tab?: string }>;
+}) {
   await requireAdmin();
-  const { classes, exams, defaultOpensLocal, defaultClosesLocal } =
-    await fetchAdminExamsListData();
+  const [{ tab }, { classes, exams, defaultOpensLocal, defaultClosesLocal }] =
+    await Promise.all([searchParams, fetchAdminExamsListData()]);
+  const initialTab: AdminExamsTab = tab === "create" ? "create" : "list";
 
   return (
-    <div className="flex flex-col gap-6">
-      <CreateExamCard
-        classes={classes}
-        defaultOpensLocal={defaultOpensLocal}
-        defaultClosesLocal={defaultClosesLocal}
-      />
-
-      {exams.length === 0 ? (
-        <EmptyState
-          icon={<NavIcon name="exams" />}
-          title="No exams created yet"
-          description="Create a draft exam above, add or bulk-upload MCQ questions, and publish when ready."
-        />
-      ) : (
-        <div className="flex flex-col gap-3">
-          {exams.map((exam) => (
-            <ExamListRowCard key={exam.id} exam={exam} />
-          ))}
-        </div>
-      )}
-    </div>
+    <AdminExamsTabs
+      initialTab={initialTab}
+      classes={classes}
+      exams={exams}
+      defaultOpensLocal={defaultOpensLocal}
+      defaultClosesLocal={defaultClosesLocal}
+    />
   );
 }
 
-export default function AdminExamsPage() {
+export default function AdminExamsPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ tab?: string }>;
+}) {
   return (
     <>
       <PageHeader
@@ -51,7 +44,7 @@ export default function AdminExamsPage() {
         description="Schedule online MCQ exams in Asia/Colombo time, manage question banks, and control publishing."
       />
       <Suspense fallback={<ListSkeleton rows={3} label="Loading exams" />}>
-        <AdminExamsContent />
+        <AdminExamsContent searchParams={searchParams} />
       </Suspense>
     </>
   );

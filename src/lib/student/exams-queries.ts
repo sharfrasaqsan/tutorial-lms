@@ -23,6 +23,7 @@ export interface StudentExamCardItem {
   questionCount: number;
   actionKind: StudentExamActionKind;
   attemptId: string | null;
+  scoreLabel: string | null;
 }
 
 interface RawPublishedExamRow {
@@ -156,6 +157,13 @@ export async function fetchStudentExamsSections(): Promise<{
       attempt.submitted_at === null &&
       nowMs < new Date(attempt.deadline_at).getTime();
     const isSubmitted = attempt !== null && attempt.submitted_at !== null;
+    const correct = attempt?.correct_count ?? 0;
+    const total = attempt?.total_questions ?? 0;
+    const pctLabel =
+      total > 0 ? ((correct * 100) / total).toFixed(1) : "0.0";
+    const scoreLabel = isSubmitted
+      ? `${pctLabel} / 100 (${correct} / ${total})`
+      : null;
 
     const baseCard = {
       id: exam.id,
@@ -169,6 +177,7 @@ export async function fetchStudentExamsSections(): Promise<{
       durationMinutes: exam.duration_minutes,
       questionCount: questionCounts.get(exam.id) ?? 0,
       attemptId: attempt?.id ?? null,
+      scoreLabel,
     };
 
     if (hasActiveAttempt) {

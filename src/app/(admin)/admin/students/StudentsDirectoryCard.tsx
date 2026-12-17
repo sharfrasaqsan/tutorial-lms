@@ -1,11 +1,20 @@
 "use client";
 
-import { useId, useMemo } from "react";
+import { useId, useMemo, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { NavIcon } from "@/components/layout/NavIcons";
-import { Badge, Card, EmptyState, Input } from "@/components/ui";
+import {
+  Badge,
+  Card,
+  EmptyState,
+  Input,
+  paginateItems,
+  Pagination,
+} from "@/components/ui";
 import type { ClassOption } from "./CreateStudentCard";
+
+const STUDENTS_PAGE_SIZE = 20;
 
 export interface StudentDirectoryRow {
   id: string;
@@ -31,9 +40,11 @@ export function StudentsDirectoryCard({
   const searchParams = useSearchParams();
   const search = searchParams.get("q") ?? "";
   const classFilter = searchParams.get("classId") ?? "all";
+  const [page, setPage] = useState(1);
   const selectId = useId();
 
   function updateFilterParams(nextQ: string, nextClassId: string) {
+    setPage(1);
     const params = new URLSearchParams(searchParams.toString());
     if (nextQ.trim()) {
       params.set("q", nextQ);
@@ -66,6 +77,11 @@ export function StudentsDirectoryCard({
       );
     });
   }, [students, search, classFilter]);
+
+  const pagedStudents = useMemo(
+    () => paginateItems(filtered, page, STUDENTS_PAGE_SIZE),
+    [filtered, page]
+  );
 
   if (students.length === 0) {
     return (
@@ -140,7 +156,7 @@ export function StudentsDirectoryCard({
                 </tr>
               </thead>
               <tbody className="divide-y divide-line">
-                {filtered.map((student) => (
+                {pagedStudents.map((student) => (
                   <tr key={student.id} className="hover:bg-bg/60">
                     <td className="whitespace-nowrap px-6 py-3.5 font-display font-semibold text-ink">
                       {student.student_code ?? "—"}
@@ -182,7 +198,7 @@ export function StudentsDirectoryCard({
 
           {/* Phone stacked list */}
           <ul className="divide-y divide-line md:hidden">
-            {filtered.map((student) => (
+            {pagedStudents.map((student) => (
               <li key={student.id} className="p-4">
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0">
@@ -214,6 +230,13 @@ export function StudentsDirectoryCard({
               </li>
             ))}
           </ul>
+          <Pagination
+            currentPage={page}
+            totalItems={filtered.length}
+            pageSize={STUDENTS_PAGE_SIZE}
+            onPageChange={setPage}
+            itemLabel="students"
+          />
         </>
       )}
     </Card>

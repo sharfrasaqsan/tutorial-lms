@@ -2,11 +2,20 @@
 
 import { useState, useTransition } from "react";
 import { NavIcon } from "@/components/layout/NavIcons";
-import { Badge, Button, Card, EmptyState } from "@/components/ui";
+import {
+  Badge,
+  Button,
+  Card,
+  EmptyState,
+  paginateItems,
+  Pagination,
+} from "@/components/ui";
 import { deleteSingleQuestionAction } from "@/lib/admin/exams-actions";
 import type { McqOption } from "@/lib/exams/status";
 import { cn } from "@/lib/utils/cn";
 import { QuestionEditorForm } from "./QuestionEditorForm";
+
+const QUESTIONS_PAGE_SIZE = 20;
 
 export interface AdminExamQuestionItem {
   id: string;
@@ -34,7 +43,10 @@ export function ExamQuestionsSection({
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [page, setPage] = useState(1);
   const [isPending, startTransition] = useTransition();
+
+  const pagedQuestions = paginateItems(questions, page, QUESTIONS_PAGE_SIZE);
 
   function handleDeleteQuestion(questionId: string) {
     setError(null);
@@ -89,7 +101,8 @@ export function ExamQuestionsSection({
             description="Add questions manually above or bulk upload an Excel (.xlsx) or CSV (.csv) spreadsheet."
           />
         ) : (
-          questions.map((q) => {
+          <>
+            {pagedQuestions.map((q) => {
             const isEditingThis = canEditQuestions && editingId === q.id;
             const options: Array<{ key: McqOption; text: string }> = [
               { key: "A", text: q.option_a },
@@ -208,7 +221,19 @@ export function ExamQuestionsSection({
                 )}
               </Card>
             );
-          })
+          })}
+            {questions.length > QUESTIONS_PAGE_SIZE ? (
+              <Card className="overflow-hidden p-0">
+                <Pagination
+                  currentPage={page}
+                  totalItems={questions.length}
+                  pageSize={QUESTIONS_PAGE_SIZE}
+                  onPageChange={setPage}
+                  itemLabel="questions"
+                />
+              </Card>
+            ) : null}
+          </>
         )}
       </div>
     </div>

@@ -1,7 +1,13 @@
 "use client";
 
 import { useId, useRef, useState, useTransition } from "react";
-import { Badge, Button, Card, Input } from "@/components/ui";
+import {
+  Badge,
+  Button,
+  Card,
+  Input,
+  UploadProgressIndicator,
+} from "@/components/ui";
 import { bulkImportQuestionsAction } from "@/lib/admin/exams-actions";
 import {
   rebuildBulkParseResult,
@@ -257,6 +263,13 @@ export function BulkQuestionUploadCard({
           ) : null}
         </div>
       </div>
+
+      {isParsing ? (
+        <UploadProgressIndicator
+          label="Reading and validating spreadsheet..."
+          detail={fileName}
+        />
+      ) : null}
 
       {parseResult ? (
         <div className="flex flex-col gap-4">
@@ -609,6 +622,15 @@ export function BulkQuestionUploadCard({
                 Confirm import ({parseResult.validInputs.length})
               </Button>
             </div>
+          ) : null}
+
+          {isPending ? (
+            <UploadProgressIndicator
+              label={`Uploading ${parseResult.validInputs.length} ${
+                parseResult.validInputs.length === 1 ? "question" : "questions"
+              }...`}
+              detail={fileName}
+            />
           ) : null}
         </div>
       ) : null}

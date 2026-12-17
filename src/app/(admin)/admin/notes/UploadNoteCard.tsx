@@ -1,8 +1,21 @@
 "use client";
 
-import { useActionState, useEffect, useId, useRef, useState } from "react";
+import {
+  useActionState,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import Link from "next/link";
-import { Button, Card, Input } from "@/components/ui";
+import {
+  Button,
+  Card,
+  Input,
+  UploadProgressIndicator,
+  useToast,
+} from "@/components/ui";
 import {
   uploadNoteAction,
   type NoteActionResult,
@@ -22,13 +35,22 @@ const initialState: NoteActionResult = {
   error: null,
 };
 
+const emptySubscribe = () => () => {};
+
 export function UploadNoteCard({ classes }: { classes: NoteClassOption[] }) {
+  const { showToast } = useToast();
+  const origin = useSyncExternalStore(
+    emptySubscribe,
+    () => window.location.origin,
+    () => ""
+  );
   const [state, formAction, isPending] = useActionState(
     uploadNoteAction,
     initialState
   );
   const [clientError, setClientError] = useState<string | null>(null);
   const [selectedFileInfo, setSelectedFileInfo] = useState<string | null>(null);
+  const [copiedUploadedLink, setCopiedUploadedLink] = useState(false);
   const [title, setTitle] = useState("");
   const fileInputRef = useRef<HTMLInputElement>(null);
   const classSelectId = useId();
@@ -96,6 +118,21 @@ export function UploadNoteCard({ classes }: { classes: NoteClassOption[] }) {
   }
 
   const displayError = clientError ?? state.error;
+  const uploadedShareUrl =
+    state.ok && state.noteId ? `${origin}/notes/${state.noteId}` : null;
+
+  async function handleCopyUploadedLink() {
+    if (!state.noteId) return;
+    const shareUrl = `${window.location.origin}/notes/${state.noteId}`;
+    try {
+      await navigator.clipboard.writeText(shareUrl);
+      setCopiedUploadedLink(true);
+      showToast("Note link copied to clipboard.", "success");
+      window.setTimeout(() => setCopiedUploadedLink(false), 2500);
+    } catch {
+      showToast("Could not copy note link.", "error");
+    }
+  }
 
   return (
     <Card>
@@ -181,6 +218,15 @@ export function UploadNoteCard({ classes }: { classes: NoteClassOption[] }) {
           ) : null}
         </div>
 
+        {isPending ? (
+          <div className="md:col-span-2">
+            <UploadProgressIndicator
+              label="Uploading PDF note..."
+              detail={selectedFileInfo}
+            />
+          </div>
+        ) : null}
+
         <div className="flex flex-wrap items-center justify-between gap-3 md:col-span-2">
           <div>
             {displayError ? (
@@ -188,9 +234,25 @@ export function UploadNoteCard({ classes }: { classes: NoteClassOption[] }) {
                 {displayError}
               </p>
             ) : state.ok && state.message ? (
-              <p role="status" className="text-sm font-medium text-teal">
-                {state.message}
-              </p>
+              <div className="flex flex-col gap-2">
+                <p role="status" className="text-sm font-medium text-teal">
+                  {state.message}
+                </p>
+                {uploadedShareUrl ? (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <code className="rounded-md border border-line bg-bg px-2.5 py-1 text-xs text-ink">
+                      {uploadedShareUrl}
+                    </code>
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      onClick={handleCopyUploadedLink}
+                    >
+                      {copiedUploadedLink ? "Copied" : "Copy link"}
+                    </Button>
+                  </div>
+                ) : null}
+              </div>
             ) : null}
           </div>
 

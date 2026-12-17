@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useTransition } from "react";
-import { Button, Input } from "@/components/ui";
+import { Button, Input, useToast } from "@/components/ui";
 import {
   deleteNoteAction,
   getNoteSignedUrlAction,
@@ -16,12 +16,26 @@ export interface AdminNoteItem {
 }
 
 export function AdminNoteRow({ note }: { note: AdminNoteItem }) {
+  const { showToast } = useToast();
   const [isEditing, setIsEditing] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [title, setTitle] = useState(note.title);
   const [isOpening, setIsOpening] = useState(false);
+  const [copiedLink, setCopiedLink] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
+
+  async function handleCopyLink() {
+    const shareUrl = `${window.location.origin}/notes/${note.id}`;
+    try {
+      await navigator.clipboard.writeText(shareUrl);
+      setCopiedLink(true);
+      showToast("Note link copied to clipboard.", "success");
+      window.setTimeout(() => setCopiedLink(false), 2500);
+    } catch {
+      showToast("Could not copy note link.", "error");
+    }
+  }
 
   async function handleOpenPdf() {
     setError(null);
@@ -122,6 +136,13 @@ export function AdminNoteRow({ note }: { note: AdminNoteItem }) {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            <Button
+              variant="secondary"
+              disabled={isPending || isOpening}
+              onClick={handleCopyLink}
+            >
+              {copiedLink ? "Copied" : "Copy link"}
+            </Button>
             <Button
               variant="secondary"
               isLoading={isOpening}

@@ -3,7 +3,15 @@
 import { useId, useMemo, useRef, useState, useTransition } from "react";
 import Link from "next/link";
 import { NavIcon } from "@/components/layout/NavIcons";
-import { Badge, Button, Card, EmptyState, Input } from "@/components/ui";
+import {
+  Badge,
+  Button,
+  Card,
+  EmptyState,
+  Input,
+  paginateItems,
+  Pagination,
+} from "@/components/ui";
 import {
   createPaperExamMarksAction,
   deletePaperExamMarksAction,
@@ -13,6 +21,8 @@ import type {
   PaperClassWithStudents,
   PaperExamGroup,
 } from "@/lib/admin/marks-queries";
+
+const PAPER_GROUPS_PAGE_SIZE = 10;
 
 function PaperExamEditorCard({
   group,
@@ -242,7 +252,14 @@ export function PaperMarksSection({
   const [editingGroupKey, setEditingGroupKey] = useState<string | null>(null);
   const [confirmDeleteKey, setConfirmDeleteKey] = useState<string | null>(null);
   const [groupError, setGroupError] = useState<string | null>(null);
+  const [page, setPage] = useState(1);
   const [isPending, startTransition] = useTransition();
+
+  const pagedPaperGroups = paginateItems(
+    paperGroups,
+    page,
+    PAPER_GROUPS_PAGE_SIZE
+  );
 
   const inputRefs = useRef<Array<HTMLInputElement | null>>([]);
   const submitButtonRef = useRef<HTMLButtonElement | null>(null);
@@ -508,7 +525,8 @@ export function PaperMarksSection({
             description="Paper-exam marks saved above will appear here for editing or review."
           />
         ) : (
-          paperGroups.map((group) => {
+          <>
+            {pagedPaperGroups.map((group) => {
             const isEditing = editingGroupKey === group.groupKey;
             const isConfirmingDelete = confirmDeleteKey === group.groupKey;
 
@@ -619,7 +637,19 @@ export function PaperMarksSection({
                 )}
               </Card>
             );
-          })
+          })}
+            {paperGroups.length > PAPER_GROUPS_PAGE_SIZE ? (
+              <Card className="overflow-hidden p-0">
+                <Pagination
+                  currentPage={page}
+                  totalItems={paperGroups.length}
+                  pageSize={PAPER_GROUPS_PAGE_SIZE}
+                  onPageChange={setPage}
+                  itemLabel="paper exams"
+                />
+              </Card>
+            ) : null}
+          </>
         )}
       </div>
     </div>

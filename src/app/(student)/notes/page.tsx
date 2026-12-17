@@ -1,16 +1,14 @@
 import { Suspense } from "react";
 import type { Metadata } from "next";
 import { NavIcon } from "@/components/layout/NavIcons";
-import { Badge, EmptyState, ListSkeleton, PageHeader } from "@/components/ui";
+import { EmptyState, ListSkeleton, PageHeader } from "@/components/ui";
 import { requireStudent } from "@/lib/auth/session";
 import { COLLEGE_NAME } from "@/lib/constants";
 import { createClient } from "@/lib/supabase/server";
 import { formatColomboDate } from "@/lib/utils/datetime";
 import { formatFileSize } from "@/lib/utils/format";
-import {
-  StudentNoteButton,
-  type StudentNoteItem,
-} from "./StudentNoteButton";
+import type { StudentNoteItem } from "./StudentNoteButton";
+import { StudentNotesGroup } from "./StudentNotesGroup";
 
 export const metadata: Metadata = {
   title: `Notes — ${COLLEGE_NAME}`,
@@ -97,28 +95,13 @@ async function StudentNotesContent() {
   return (
     <div className="flex flex-col gap-7">
       {groupsWithNotes.map(({ cls, notes }) => (
-        <section key={cls.id} aria-labelledby={`class-heading-${cls.id}`}>
-          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-            <div className="flex flex-wrap items-center gap-2">
-              <h2
-                id={`class-heading-${cls.id}`}
-                className="text-lg font-semibold text-ink"
-              >
-                {cls.name}
-              </h2>
-              <Badge variant="neutral">{cls.academic_year}</Badge>
-            </div>
-            <span className="text-xs font-medium text-muted">
-              {notes.length} {notes.length === 1 ? "PDF" : "PDFs"}
-            </span>
-          </div>
-
-          <div className="grid gap-3 md:grid-cols-2">
-            {notes.map((note) => (
-              <StudentNoteButton key={note.id} note={note} />
-            ))}
-          </div>
-        </section>
+        <StudentNotesGroup
+          key={cls.id}
+          classId={cls.id}
+          className={cls.name}
+          academicYear={cls.academic_year}
+          notes={notes}
+        />
       ))}
     </div>
   );

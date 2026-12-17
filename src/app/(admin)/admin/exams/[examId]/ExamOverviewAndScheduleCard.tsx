@@ -1,8 +1,15 @@
 "use client";
 
-import { useId, useState, useTransition } from "react";
+import { useId, useState, useSyncExternalStore, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { Badge, Button, Card, Input, type BadgeVariant } from "@/components/ui";
+import {
+  Badge,
+  Button,
+  Card,
+  Input,
+  useToast,
+  type BadgeVariant,
+} from "@/components/ui";
 import {
   deleteExamAction,
   setExamPublishedAction,
@@ -28,6 +35,8 @@ export interface ExamOverviewAndScheduleProps {
   classes: ExamClassOption[];
 }
 
+const emptySubscribe = () => () => {};
+
 export function ExamOverviewAndScheduleCard({
   examId,
   initialClassId,
@@ -46,6 +55,15 @@ export function ExamOverviewAndScheduleCard({
 }: ExamOverviewAndScheduleProps) {
   const router = useRouter();
   const classSelectId = useId();
+  const shareInputId = useId();
+  const { showToast } = useToast();
+  const origin = useSyncExternalStore(
+    emptySubscribe,
+    () => window.location.origin,
+    () => "",
+  );
+  const shareUrl = `${origin}/exams/start/${examId}`;
+  const [copiedLink, setCopiedLink] = useState(false);
   const [classId, setClassId] = useState(initialClassId);
   const [title, setTitle] = useState(initialTitle);
   const [opensAt, setOpensAt] = useState(initialOpensLocal);
@@ -58,6 +76,21 @@ export function ExamOverviewAndScheduleCard({
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
+
+  async function handleCopyShareLink() {
+    const fullUrl =
+      typeof window !== "undefined"
+        ? `${window.location.origin}/exams/start/${examId}`
+        : shareUrl;
+    try {
+      await navigator.clipboard.writeText(fullUrl);
+      setCopiedLink(true);
+      showToast("Exam link copied to clipboard.", "success");
+      window.setTimeout(() => setCopiedLink(false), 2500);
+    } catch {
+      showToast("Could not copy link. Select and copy manually.", "error");
+    }
+  }
 
   function handleSaveSchedule(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -204,6 +237,39 @@ export function ExamOverviewAndScheduleCard({
                 </Button>
               )
             ) : null}
+          </div>
+        </div>
+
+        {/* Shareable Student Exam Link */}
+        <div className="border-t border-line pt-4">
+          <label
+            htmlFor={shareInputId}
+            className="block text-sm font-medium text-ink"
+          >
+            Student exam link
+          </label>
+          <p className="mt-0.5 text-xs text-muted">
+            Share this link with enrolled students. They will sign in with their
+            Student ID and password and go straight to this exam.
+            {!isPublished ? " (Publish the exam first so students can open it.)" : ""}
+          </p>
+          <div className="mt-2 flex flex-col gap-2 sm:flex-row sm:items-center">
+            <input
+              id={shareInputId}
+              type="text"
+              readOnly
+              value={shareUrl}
+              onFocus={(e) => e.currentTarget.select()}
+              className="min-h-[44px] w-full rounded-[10px] border border-line bg-bg px-3.5 py-2 font-mono text-xs text-ink sm:text-sm focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/25"
+            />
+            <Button
+              type="button"
+              variant="secondary"
+              onClick={() => void handleCopyShareLink()}
+              className="shrink-0"
+            >
+              {copiedLink ? "Copied link" : "Copy link"}
+            </Button>
           </div>
         </div>
       </Card>

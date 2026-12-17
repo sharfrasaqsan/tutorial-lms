@@ -4,11 +4,9 @@ import { ListSkeleton, PageHeader } from "@/components/ui";
 import { requireAdmin } from "@/lib/auth/session";
 import { COLLEGE_NAME } from "@/lib/constants";
 import { createClient } from "@/lib/supabase/server";
-import { CreateStudentCard, type ClassOption } from "./CreateStudentCard";
-import {
-  StudentsDirectoryCard,
-  type StudentDirectoryRow,
-} from "./StudentsDirectoryCard";
+import type { ClassOption } from "./CreateStudentCard";
+import type { StudentDirectoryRow } from "./StudentsDirectoryCard";
+import { StudentsTabs, type StudentsTab } from "./StudentsTabs";
 
 export const metadata: Metadata = {
   title: `Students — ${COLLEGE_NAME}`,
@@ -28,9 +26,14 @@ interface RawStudentRow {
   }> | null;
 }
 
-async function StudentsContent() {
+async function StudentsContent({
+  searchParams,
+}: {
+  searchParams: Promise<{ tab?: string }>;
+}) {
   await requireAdmin();
-  const supabase = await createClient();
+  const [{ tab }, supabase] = await Promise.all([searchParams, createClient()]);
+  const initialTab: StudentsTab = tab === "create" ? "create" : "directory";
 
   const [studentsRes, classesRes] = await Promise.all([
     supabase
@@ -68,14 +71,19 @@ async function StudentsContent() {
   }));
 
   return (
-    <div className="flex flex-col gap-6">
-      <CreateStudentCard classes={classes} />
-      <StudentsDirectoryCard students={students} classes={classes} />
-    </div>
+    <StudentsTabs
+      initialTab={initialTab}
+      students={students}
+      classes={classes}
+    />
   );
 }
 
-export default function AdminStudentsPage() {
+export default function AdminStudentsPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ tab?: string }>;
+}) {
   return (
     <>
       <PageHeader
@@ -84,7 +92,7 @@ export default function AdminStudentsPage() {
         description="Create student accounts, print one-time login slips, and manage class enrollments."
       />
       <Suspense fallback={<ListSkeleton rows={4} label="Loading students" />}>
-        <StudentsContent />
+        <StudentsContent searchParams={searchParams} />
       </Suspense>
     </>
   );

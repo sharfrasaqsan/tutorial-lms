@@ -33,6 +33,40 @@
   }
 }
 
+@keyframes upload-bar-slide {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(350%);
+  }
+}
+
+@keyframes upload-arrow-float {
+  0%,
+  100% {
+    transform: translateY(2px);
+  }
+  50% {
+    transform: translateY(-3px);
+  }
+}
+
+.animate-upload-bar {
+  animation: upload-bar-slide 1.25s ease-in-out infinite;
+}
+
+.animate-upload-arrow {
+  animation: upload-arrow-float 1s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-upload-bar,
+  .animate-upload-arrow {
+    animation: none;
+  }
+}
+
 @media print {
   html[data-printing-slip="true"] body * {
     visibility: hidden !important;

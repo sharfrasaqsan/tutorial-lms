@@ -7,9 +7,7 @@ import { fetchAdminExamDetailData } from "@/lib/admin/exams-queries";
 import { requireAdmin } from "@/lib/auth/session";
 import { COLLEGE_NAME } from "@/lib/constants";
 import { isValidUuid } from "@/lib/utils/uuid";
-import { BulkQuestionUploadCard } from "./BulkQuestionUploadCard";
-import { ExamOverviewAndScheduleCard } from "./ExamOverviewAndScheduleCard";
-import { ExamQuestionsSection } from "./ExamQuestionsSection";
+import { ExamDetailTabs, type ExamDetailTab } from "./ExamDetailTabs";
 
 export const metadata: Metadata = {
   title: `Exam Details — ${COLLEGE_NAME}`,
@@ -17,11 +15,19 @@ export const metadata: Metadata = {
 
 async function ExamDetailContent({
   params,
+  searchParams,
 }: {
   params: Promise<{ examId: string }>;
+  searchParams: Promise<{ tab?: string }>;
 }) {
   await requireAdmin();
-  const { examId } = await params;
+  const [{ examId }, resolvedSearchParams] = await Promise.all([
+    params,
+    searchParams,
+  ]);
+  const rawTab = resolvedSearchParams.tab;
+  const initialTab: ExamDetailTab =
+    rawTab === "questions" || rawTab === "upload" ? rawTab : "overview";
 
   if (!isValidUuid(examId)) {
     notFound();
@@ -68,35 +74,25 @@ async function ExamDetailContent({
         />
       </div>
 
-      <ExamOverviewAndScheduleCard
-        examId={exam.id}
-        initialClassId={exam.class_id}
-        initialTitle={exam.title}
-        initialOpensLocal={initialOpensLocal}
-        initialClosesLocal={initialClosesLocal}
-        initialDurationMinutes={exam.duration_minutes}
-        isPublished={exam.is_published}
-        statusLabel={statusInfo.label}
-        statusBadgeVariant={statusInfo.badgeVariant}
-        questionCount={questions.length}
-        marksPerQuestionLabel={marksPerQuestionLabel}
-        attemptCount={attemptCount}
-        lockState={lockState}
-        classes={classes}
-      />
-
-      {lockState.canEditQuestions ? (
-        <BulkQuestionUploadCard
-          examId={exam.id}
-          existingQuestionCount={questions.length}
-        />
-      ) : null}
-
-      <ExamQuestionsSection
-        examId={exam.id}
+      <ExamDetailTabs
+        initialTab={initialTab}
+        overviewProps={{
+          examId: exam.id,
+          initialClassId: exam.class_id,
+          initialTitle: exam.title,
+          initialOpensLocal: initialOpensLocal,
+          initialClosesLocal: initialClosesLocal,
+          initialDurationMinutes: exam.duration_minutes,
+          isPublished: exam.is_published,
+          statusLabel: statusInfo.label,
+          statusBadgeVariant: statusInfo.badgeVariant,
+          questionCount: questions.length,
+          marksPerQuestionLabel: marksPerQuestionLabel,
+          attemptCount: attemptCount,
+          lockState: lockState,
+          classes: classes,
+        }}
         questions={questions}
-        canEditQuestions={lockState.canEditQuestions}
-        questionsLockReason={lockState.questionsLockReason}
       />
     </div>
   );
@@ -104,8 +100,10 @@ async function ExamDetailContent({
 
 export default function AdminExamDetailPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ examId: string }>;
+  searchParams: Promise<{ tab?: string }>;
 }) {
   return (
     <Suspense
@@ -115,7 +113,7 @@ export default function AdminExamDetailPage({
         </div>
       }
     >
-      <ExamDetailContent params={params} />
+      <ExamDetailContent params={params} searchParams={searchParams} />
     </Suspense>
   );
 }

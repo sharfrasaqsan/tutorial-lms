@@ -2,7 +2,13 @@
 
 import { useState, useTransition } from "react";
 import Link from "next/link";
-import { Badge, Button, Card, type BadgeVariant } from "@/components/ui";
+import {
+  Badge,
+  Button,
+  Card,
+  useToast,
+  type BadgeVariant,
+} from "@/components/ui";
 import {
   deleteExamAction,
   setExamPublishedAction,
@@ -32,7 +38,21 @@ export function ExamListRowCard({ exam }: { exam: AdminExamListItem }) {
     null
   );
   const [error, setError] = useState<string | null>(null);
+  const [copiedLink, setCopiedLink] = useState(false);
   const [isPending, startTransition] = useTransition();
+  const { showToast } = useToast();
+
+  async function handleCopyLink() {
+    const url = `${window.location.origin}/exams/start/${exam.id}`;
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopiedLink(true);
+      showToast("Exam link copied to clipboard.", "success");
+      window.setTimeout(() => setCopiedLink(false), 2500);
+    } catch {
+      showToast("Could not copy link.", "error");
+    }
+  }
 
   function handleTogglePublish() {
     setError(null);
@@ -102,6 +122,15 @@ export function ExamListRowCard({ exam }: { exam: AdminExamListItem }) {
           >
             Manage questions
           </Link>
+
+          <Button
+            type="button"
+            variant="secondary"
+            disabled={isPending}
+            onClick={() => void handleCopyLink()}
+          >
+            {copiedLink ? "Copied link" : "Copy link"}
+          </Button>
 
           <Button
             variant={exam.isPublished ? "secondary" : "primary"}

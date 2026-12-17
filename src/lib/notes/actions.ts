@@ -13,6 +13,7 @@ export interface NoteActionResult {
   ok: boolean;
   error: string | null;
   message?: string;
+  noteId?: string;
 }
 
 export interface SignedUrlActionResult {
@@ -129,14 +130,18 @@ export async function uploadNoteAction(
     };
   }
 
-  const { error: insertError } = await supabase.from("notes").insert({
-    class_id: classId,
-    title: parsedTitle.title,
-    file_path: storedFilePath,
-    file_size: rawFile.size,
-  });
+  const { data: insertedNote, error: insertError } = await supabase
+    .from("notes")
+    .insert({
+      class_id: classId,
+      title: parsedTitle.title,
+      file_path: storedFilePath,
+      file_size: rawFile.size,
+    })
+    .select("id")
+    .single();
 
-  if (insertError) {
+  if (insertError || !insertedNote) {
     // Roll back uploaded file so Storage never keeps orphan PDFs
     await supabase.storage.from(NOTES_BUCKET).remove([objectKey]);
     return {
@@ -153,6 +158,7 @@ export async function uploadNoteAction(
     ok: true,
     error: null,
     message: `Uploaded "${parsedTitle.title}".`,
+    noteId: insertedNote.id,
   };
 }
 

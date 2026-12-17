@@ -3,8 +3,17 @@
 import { useState, useTransition } from "react";
 import Link from "next/link";
 import { NavIcon } from "@/components/layout/NavIcons";
-import { Badge, Button, Card, EmptyState } from "@/components/ui";
+import {
+  Badge,
+  Button,
+  Card,
+  EmptyState,
+  paginateItems,
+  Pagination,
+} from "@/components/ui";
 import { removeStudentFromClassAction } from "@/lib/admin/classes-actions";
+
+const ENROLLED_PAGE_SIZE = 20;
 
 export interface EnrolledStudentRow {
   id: string;
@@ -22,6 +31,7 @@ export function EnrolledStudentsCard({
 }) {
   const [removingId, setRemovingId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [page, setPage] = useState(1);
   const [isPending, startTransition] = useTransition();
 
   function handleRemove(studentId: string) {
@@ -47,6 +57,8 @@ export function EnrolledStudentsCard({
     );
   }
 
+  const pagedStudents = paginateItems(students, page, ENROLLED_PAGE_SIZE);
+
   return (
     <Card className="overflow-hidden p-0">
       <div className="flex items-center justify-between border-b border-line px-5 py-4 sm:px-6">
@@ -65,7 +77,7 @@ export function EnrolledStudentsCard({
       ) : null}
 
       <ul className="divide-y divide-line">
-        {students.map((student) => (
+        {pagedStudents.map((student) => (
           <li
             key={student.id}
             className="flex flex-col gap-3 px-5 py-3.5 sm:flex-row sm:items-center sm:justify-between sm:px-6"
@@ -100,6 +112,13 @@ export function EnrolledStudentsCard({
           </li>
         ))}
       </ul>
+      <Pagination
+        currentPage={page}
+        totalItems={students.length}
+        pageSize={ENROLLED_PAGE_SIZE}
+        onPageChange={setPage}
+        itemLabel="students"
+      />
     </Card>
   );
 }

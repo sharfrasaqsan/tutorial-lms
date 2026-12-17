@@ -1,11 +1,19 @@
-import { Badge, Card } from "@/components/ui";
+"use client";
+
+import { useState } from "react";
+import { Badge, Card, paginateItems, Pagination } from "@/components/ui";
 import type { StudentCombinedMarkRow } from "@/lib/admin/marks-queries";
+
+const STUDENT_MARKS_PAGE_SIZE = 15;
 
 export function StudentMarksHistoryCard({
   marks,
 }: {
   marks: StudentCombinedMarkRow[];
 }) {
+  const [page, setPage] = useState(1);
+  const pagedMarks = paginateItems(marks, page, STUDENT_MARKS_PAGE_SIZE);
+
   return (
     <Card className="overflow-hidden p-0">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-5 py-4 sm:px-6">
@@ -40,7 +48,7 @@ export function StudentMarksHistoryCard({
                 </tr>
               </thead>
               <tbody className="divide-y divide-line">
-                {marks.map((row) => (
+                {pagedMarks.map((row) => (
                   <tr key={row.id} className="hover:bg-bg/60">
                     <td className="whitespace-nowrap px-6 py-3.5">
                       <Badge
@@ -74,7 +82,7 @@ export function StudentMarksHistoryCard({
 
           {/* Phone Stacked List */}
           <ul className="divide-y divide-line md:hidden">
-            {marks.map((row) => (
+            {pagedMarks.map((row) => (
               <li key={row.id} className="flex items-start justify-between gap-3 p-4">
                 <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
@@ -98,6 +106,14 @@ export function StudentMarksHistoryCard({
               </li>
             ))}
           </ul>
+
+          <Pagination
+            currentPage={page}
+            totalItems={marks.length}
+            pageSize={STUDENT_MARKS_PAGE_SIZE}
+            onPageChange={setPage}
+            itemLabel="results"
+          />
         </>
       )}
     </Card>
