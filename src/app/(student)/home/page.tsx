@@ -155,7 +155,7 @@ async function StudentHomeContent() {
 
                     <div className="shrink-0 text-right">
                       <p className="font-display text-2xl font-bold text-ink">
-                        {item.percentageLabel}%
+                        {item.isAbsent ? "Absent" : `${item.percentageLabel}%`}
                       </p>
                       <p className="text-xs text-muted">{item.detailLabel}</p>
                     </div>

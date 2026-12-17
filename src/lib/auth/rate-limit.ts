@@ -1,62 +1,125 @@
 import "server-only";
+import { headers } from "next/headers";
+import { createAdminClient } from "@/lib/supabase/admin";
 
-/**
- * In-memory per-identifier sliding-window rate limiter for login attempts.
- *
- * NOTE: On serverless platforms (e.g. Vercel), each warm instance maintains its
- * own Map. For strict cross-instance lockout, back this with a Postgres table
- * or Upstash Redis. Because `signInAction` calls Supabase Auth from the server,
- * Supabase's own IP-based rate limits see the Next.js server IP rather than the
- * student's browser IP—making per-identifier throttling essential.
- */
+const IPV4_OR_IPV6_RE = /^[0-9a-fA-F:.]{3,45}$/;
 
-const WINDOW_MS = 15 * 60 * 1000; // 15 minutes
-const MAX_FAILURES = 5;
-
-interface AttemptRecord {
-  failures: number[];
-  lockedUntilMs: number;
+export function isTurnstileConfigured(): boolean {
+  return Boolean(
+    process.env.TURNSTILE_SECRET_KEY?.trim() &&
+      process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY?.trim()
+  );
 }
 
-const attemptsByKey = new Map<string, AttemptRecord>();
+export async function getClientIp(): Promise<string | null> {
+  try {
+    const hdrs = await headers();
+    const forwarded = hdrs.get("x-forwarded-for");
+    const firstForwarded = forwarded?.split(",")[0]?.trim() ?? "";
+    const candidate = firstForwarded || hdrs.get("x-real-ip")?.trim() || "";
+    if (candidate && IPV4_OR_IPV6_RE.test(candidate)) {
+      return candidate;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
 
-export function checkLoginRateLimit(normalizedEmail: string): {
+export async function checkLoginRateLimit(normalizedEmail: string): Promise<{
   allowed: boolean;
   retryAfterMinutes: number;
-} {
-  const now = Date.now();
-  const record = attemptsByKey.get(normalizedEmail);
-  if (!record) {
-    return { allowed: true, retryAfterMinutes: 0 };
-  }
+  requiresChallenge: boolean;
+}> {
+  try {
+    const ip = await getClientIp();
+    const admin = createAdminClient();
+    const { data, error } = await admin.rpc("check_login_allowed", {
+      p_identifier: normalizedEmail,
+      p_ip: ip,
+    });
 
-  if (record.lockedUntilMs > now) {
-    const remainingMin = Math.max(
-      1,
-      Math.ceil((record.lockedUntilMs - now) / 60_000)
+    if (error || !Array.isArray(data) || data.length === 0) {
+      // Fail open on transient rate-limit RPC error so Auth stays usable
+      return { allowed: true, retryAfterMinutes: 0, requiresChallenge: false };
+    }
+
+    const row = data[0] as {
+      allowed?: boolean;
+      retry_after_seconds?: number;
+      requires_challenge?: boolean;
+    };
+
+    if (!row.allowed) {
+      const retrySeconds = Math.max(1, Number(row.retry_after_seconds ?? 60));
+      return {
+        allowed: false,
+        retryAfterMinutes: Math.max(1, Math.ceil(retrySeconds / 60)),
+        requiresChallenge: false,
+      };
+    }
+
+    if (row.requires_challenge) {
+      if (!isTurnstileConfigured()) {
+        return {
+          allowed: false,
+          retryAfterMinutes: 15,
+          requiresChallenge: false,
+        };
+      }
+      return { allowed: true, retryAfterMinutes: 0, requiresChallenge: true };
+    }
+
+    return { allowed: true, retryAfterMinutes: 0, requiresChallenge: false };
+  } catch {
+    return { allowed: true, retryAfterMinutes: 0, requiresChallenge: false };
+  }
+}
+
+export async function recordLoginResult(
+  normalizedEmail: string,
+  succeeded: boolean
+): Promise<void> {
+  try {
+    const ip = await getClientIp();
+    const admin = createAdminClient();
+    await admin.rpc("record_login_result", {
+      p_identifier: normalizedEmail,
+      p_ip: ip,
+      p_succeeded: succeeded,
+    });
+  } catch {
+    // Non-blocking audit/rate-limit write
+  }
+}
+
+export async function verifyTurnstileToken(token: string): Promise<boolean> {
+  const secret = process.env.TURNSTILE_SECRET_KEY?.trim();
+  if (!secret || !token.trim()) return false;
+
+  try {
+    const ip = await getClientIp();
+    const body = new URLSearchParams({
+      secret,
+      response: token.trim(),
+    });
+    if (ip) {
+      body.set("remoteip", ip);
+    }
+
+    const res = await fetch(
+      "https://challenges.cloudflare.com/turnstile/v0/siteverify",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: body.toString(),
+      }
     );
-    return { allowed: false, retryAfterMinutes: remainingMin };
+
+    if (!res.ok) return false;
+    const json = (await res.json()) as { success?: boolean };
+    return Boolean(json.success);
+  } catch {
+    return false;
   }
-
-  return { allowed: true, retryAfterMinutes: 0 };
-}
-
-export function recordLoginFailure(normalizedEmail: string): void {
-  const now = Date.now();
-  const cutoff = now - WINDOW_MS;
-  const existing = attemptsByKey.get(normalizedEmail);
-  const recentFailures = (existing?.failures ?? []).filter((ts) => ts > cutoff);
-  recentFailures.push(now);
-
-  const lockedUntilMs =
-    recentFailures.length >= MAX_FAILURES ? now + WINDOW_MS : 0;
-
-  attemptsByKey.set(normalizedEmail, {
-    failures: recentFailures,
-    lockedUntilMs,
-  });
-}
-
-export function clearLoginFailures(normalizedEmail: string): void {
-  attemptsByKey.delete(normalizedEmail);
 }

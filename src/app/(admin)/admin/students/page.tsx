@@ -4,6 +4,8 @@ import { ListSkeleton, PageHeader } from "@/components/ui";
 import { requireAdmin } from "@/lib/auth/session";
 import { COLLEGE_NAME } from "@/lib/constants";
 import { createClient } from "@/lib/supabase/server";
+import { parsePaginationParams } from "@/lib/utils/pagination";
+import { isValidUuid } from "@/lib/utils/uuid";
 import type { ClassOption } from "./CreateStudentCard";
 import type { StudentDirectoryRow } from "./StudentsDirectoryCard";
 import { StudentsTabs, type StudentsTab } from "./StudentsTabs";
@@ -29,23 +31,97 @@ interface RawStudentRow {
 async function StudentsContent({
   searchParams,
 }: {
-  searchParams: Promise<{ tab?: string }>;
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
   await requireAdmin();
-  const [{ tab }, supabase] = await Promise.all([searchParams, createClient()]);
-  const initialTab: StudentsTab = tab === "create" ? "create" : "directory";
+  const [resolvedParams, supabase] = await Promise.all([
+    searchParams,
+    createClient(),
+  ]);
+
+  const rawTab = Array.isArray(resolvedParams.tab)
+    ? resolvedParams.tab[0]
+    : resolvedParams.tab;
+  const initialTab: StudentsTab =
+    rawTab === "create"
+      ? "create"
+      : rawTab === "import"
+        ? "import"
+        : "directory";
+
+  const rawClassId = Array.isArray(resolvedParams.classId)
+    ? resolvedParams.classId[0]
+    : resolvedParams.classId;
+  const classFilter =
+    rawClassId && isValidUuid(rawClassId) ? rawClassId : "all";
+
+  const { page, pageSize, q, from, to } = parsePaginationParams(
+    resolvedParams,
+    25
+  );
+
+  // If filtering by class, resolve matching student IDs first via bounded query
+  let classStudentIds: string[] | null = null;
+  if (classFilter !== "all") {
+    const { data: enRows, error: enErr } = await supabase
+      .from("enrollments")
+      .select("student_id")
+      .eq("class_id", classFilter)
+      .limit(5000);
+    if (enErr) {
+      throw new Error("Failed to filter students by class.");
+    }
+    classStudentIds = (enRows ?? []).map((r) => r.student_id);
+  }
+
+  let studentsQuery = supabase
+    .from("profiles")
+    .select(
+      "id, full_name, student_code, is_active, enrollments(classes(id, name, academic_year))",
+      { count: "exact" }
+    )
+    .eq("role", "student");
+
+  if (q) {
+    const safeQ = q.replaceAll(",", " ");
+    studentsQuery = studentsQuery.or(
+      `full_name.ilike.%${safeQ}%,student_code.ilike.%${safeQ}%`
+    );
+  }
+
+  if (classStudentIds !== null) {
+    if (classStudentIds.length === 0) {
+      const { data: classesData, error: classesErr } = await supabase
+        .from("classes")
+        .select("id, name, academic_year")
+        .eq("is_archived", false)
+        .order("academic_year", { ascending: false })
+        .order("name", { ascending: true });
+      if (classesErr) {
+        throw new Error("Failed to load classes.");
+      }
+      return (
+        <StudentsTabs
+          initialTab={initialTab}
+          students={[]}
+          totalStudents={0}
+          currentPage={page}
+          pageSize={pageSize}
+          classes={classesData ?? []}
+        />
+      );
+    }
+    studentsQuery = studentsQuery.in("id", classStudentIds);
+  }
 
   const [studentsRes, classesRes] = await Promise.all([
-    supabase
-      .from("profiles")
-      .select(
-        "id, full_name, student_code, is_active, enrollments(classes(id, name, academic_year))"
-      )
-      .eq("role", "student")
-      .order("student_code", { ascending: false }),
+    studentsQuery
+      .order("student_code", { ascending: false })
+      .range(from, to),
     supabase
       .from("classes")
       .select("id, name, academic_year")
+      .eq("is_archived", false)
       .order("academic_year", { ascending: false })
       .order("name", { ascending: true }),
   ]);
@@ -74,6 +150,9 @@ async function StudentsContent({
     <StudentsTabs
       initialTab={initialTab}
       students={students}
+      totalStudents={studentsRes.count ?? students.length}
+      currentPage={page}
+      pageSize={pageSize}
       classes={classes}
     />
   );
@@ -82,7 +161,7 @@ async function StudentsContent({
 export default function AdminStudentsPage({
   searchParams,
 }: {
-  searchParams: Promise<{ tab?: string }>;
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
   return (
     <>

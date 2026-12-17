@@ -19,6 +19,7 @@ export function ClassDetailTabs({
   classId,
   className,
   academicYear,
+  isArchived,
   enrolledStudents,
   availableStudents,
 }: {
@@ -26,6 +27,7 @@ export function ClassDetailTabs({
   classId: string;
   className: string;
   academicYear: number;
+  isArchived: boolean;
   enrolledStudents: EnrolledStudentRow[];
   availableStudents: CandidateStudent[];
 }) {
@@ -132,6 +134,7 @@ export function ClassDetailTabs({
             classId={classId}
             initialName={className}
             initialYear={academicYear}
+            initialArchived={isArchived}
           />
         </div>
       ) : null}

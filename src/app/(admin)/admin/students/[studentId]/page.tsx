@@ -9,6 +9,7 @@ import { COLLEGE_NAME } from "@/lib/constants";
 import { createClient } from "@/lib/supabase/server";
 import { formatColomboDate } from "@/lib/utils/datetime";
 import { isValidUuid } from "@/lib/utils/uuid";
+import type { StudentNotifyBy } from "@/lib/admin/students-actions";
 import type { ClassOption } from "../CreateStudentCard";
 import { StudentManageTabs } from "./StudentManageTabs";
 
@@ -22,6 +23,9 @@ interface StudentDetailRow {
   full_name: string;
   student_code: string | null;
   is_active: boolean;
+  contact_email: string | null;
+  contact_phone: string | null;
+  notify_by: StudentNotifyBy;
   created_at: string;
 }
 
@@ -48,7 +52,9 @@ async function StudentDetailContent({
     await Promise.all([
       supabase
         .from("profiles")
-        .select("id, role, full_name, student_code, is_active, created_at")
+        .select(
+          "id, role, full_name, student_code, is_active, contact_email, contact_phone, notify_by, created_at"
+        )
         .eq("id", studentId)
         .eq("role", "student")
         .maybeSingle<StudentDetailRow>(),
@@ -120,6 +126,9 @@ async function StudentDetailContent({
         fullName={student.full_name}
         studentCode={student.student_code ?? "—"}
         isActive={student.is_active}
+        contactEmail={student.contact_email}
+        contactPhone={student.contact_phone}
+        notifyBy={student.notify_by ?? "none"}
         createdDateLabel={formatColomboDate(student.created_at)}
         enrolledClasses={enrolledClasses}
         availableClasses={availableClasses}

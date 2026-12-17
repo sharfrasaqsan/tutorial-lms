@@ -1,5 +1,7 @@
 "use client";
 
+import * as Sentry from "@sentry/nextjs";
+import { useEffect } from "react";
 import { Button, Card } from "@/components/ui";
 
 export default function AuthError({
@@ -9,6 +11,10 @@ export default function AuthError({
   error: Error & { digest?: string };
   reset: () => void;
 }) {
+  useEffect(() => {
+    Sentry.captureException(error);
+  }, [error]);
+
   return (
     <main className="flex min-h-dvh items-center justify-center bg-bg px-4 py-12">
       <Card className="w-full max-w-md">

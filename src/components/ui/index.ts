@@ -4,6 +4,7 @@ export { Card, type CardProps } from "./Card";
 export { EmptyState, type EmptyStateProps } from "./EmptyState";
 export { Input, type InputProps } from "./Input";
 export { PageHeader, type PageHeaderProps } from "./PageHeader";
+export { RichMathText } from "./RichMathText";
 export {
   paginateItems,
   Pagination,

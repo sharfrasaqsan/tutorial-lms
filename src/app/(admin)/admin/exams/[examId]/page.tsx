@@ -4,7 +4,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Badge, PageHeader, Spinner } from "@/components/ui";
 import { fetchAdminExamDetailData } from "@/lib/admin/exams-queries";
-import { requireAdmin } from "@/lib/auth/session";
+import { requireStaff } from "@/lib/auth/session";
 import { COLLEGE_NAME } from "@/lib/constants";
 import { isValidUuid } from "@/lib/utils/uuid";
 import { ExamDetailTabs, type ExamDetailTab } from "./ExamDetailTabs";
@@ -20,7 +20,7 @@ async function ExamDetailContent({
   params: Promise<{ examId: string }>;
   searchParams: Promise<{ tab?: string }>;
 }) {
-  await requireAdmin();
+  await requireStaff();
   const [{ examId }, resolvedSearchParams] = await Promise.all([
     params,
     searchParams,
@@ -43,6 +43,8 @@ async function ExamDetailContent({
     classes,
     questions,
     attemptCount,
+    submittedAttemptCount,
+    keyCorrections,
     statusInfo,
     lockState,
     marksPerQuestionLabel,
@@ -69,7 +71,21 @@ async function ExamDetailContent({
           }
           title={exam.title}
           actions={
-            <Badge variant={statusInfo.badgeVariant}>{statusInfo.label}</Badge>
+            <div className="flex flex-wrap items-center gap-2">
+              <Link
+                href={`/admin/exams/${exam.id}/live`}
+                className="inline-flex min-h-[44px] items-center rounded-xl border border-line bg-white px-4 text-sm font-semibold text-ink hover:bg-bg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+              >
+                Live monitor
+              </Link>
+              <Link
+                href={`/admin/analytics?examId=${exam.id}`}
+                className="inline-flex min-h-[44px] items-center rounded-xl border border-line bg-white px-4 text-sm font-semibold text-ink hover:bg-bg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+              >
+                Analytics
+              </Link>
+              <Badge variant={statusInfo.badgeVariant}>{statusInfo.label}</Badge>
+            </div>
           }
         />
       </div>
@@ -93,6 +109,8 @@ async function ExamDetailContent({
           classes: classes,
         }}
         questions={questions}
+        submittedAttemptCount={submittedAttemptCount}
+        keyCorrections={keyCorrections}
       />
     </div>
   );

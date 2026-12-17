@@ -9,6 +9,7 @@ import {
   EmptyState,
   paginateItems,
   Pagination,
+  RichMathText,
 } from "@/components/ui";
 import { deleteSingleQuestionAction } from "@/lib/admin/exams-actions";
 import type { McqOption } from "@/lib/exams/status";
@@ -25,7 +26,18 @@ export interface AdminExamQuestionItem {
   option_b: string;
   option_c: string;
   option_d: string;
+  question_image_path?: string | null;
+  option_a_image_path?: string | null;
+  option_b_image_path?: string | null;
+  option_c_image_path?: string | null;
+  option_d_image_path?: string | null;
+  question_image_url?: string | null;
+  option_a_image_url?: string | null;
+  option_b_image_url?: string | null;
+  option_c_image_url?: string | null;
+  option_d_image_url?: string | null;
   correct_option: McqOption;
+  void_policy?: "award_all" | "exclude" | null;
 }
 
 export function ExamQuestionsSection({
@@ -70,7 +82,7 @@ export function ExamQuestionsSection({
             Add question manually
           </h2>
           <p className="mt-1 mb-4 text-sm text-muted">
-            Single-answer plain-text MCQ (options A, B, C, and D).
+            Single-answer MCQ (options A–D). Inline LaTeX via <code>$...$</code> and optional JPEG/PNG/WebP images (up to 2 MB) are supported.
           </p>
           <QuestionEditorForm examId={examId} submitLabel="Add question" />
         </Card>
@@ -104,11 +116,15 @@ export function ExamQuestionsSection({
           <>
             {pagedQuestions.map((q) => {
             const isEditingThis = canEditQuestions && editingId === q.id;
-            const options: Array<{ key: McqOption; text: string }> = [
-              { key: "A", text: q.option_a },
-              { key: "B", text: q.option_b },
-              { key: "C", text: q.option_c },
-              { key: "D", text: q.option_d },
+            const options: Array<{
+              key: McqOption;
+              text: string;
+              imageUrl: string | null;
+            }> = [
+              { key: "A", text: q.option_a, imageUrl: q.option_a_image_url ?? null },
+              { key: "B", text: q.option_b, imageUrl: q.option_b_image_url ?? null },
+              { key: "C", text: q.option_c, imageUrl: q.option_c_image_url ?? null },
+              { key: "D", text: q.option_d, imageUrl: q.option_d_image_url ?? null },
             ];
 
             return (
@@ -178,6 +194,16 @@ export function ExamQuestionsSection({
                       option_c: q.option_c,
                       option_d: q.option_d,
                       correct_option: q.correct_option,
+                      question_image_path: q.question_image_path ?? null,
+                      option_a_image_path: q.option_a_image_path ?? null,
+                      option_b_image_path: q.option_b_image_path ?? null,
+                      option_c_image_path: q.option_c_image_path ?? null,
+                      option_d_image_path: q.option_d_image_path ?? null,
+                      question_image_url: q.question_image_url ?? null,
+                      option_a_image_url: q.option_a_image_url ?? null,
+                      option_b_image_url: q.option_b_image_url ?? null,
+                      option_c_image_url: q.option_c_image_url ?? null,
+                      option_d_image_url: q.option_d_image_url ?? null,
                     }}
                     submitLabel="Save question"
                     onCancel={() => setEditingId(null)}
@@ -185,9 +211,17 @@ export function ExamQuestionsSection({
                   />
                 ) : (
                   <>
-                    <p className="whitespace-pre-wrap text-base font-medium text-ink">
-                      {q.question_text}
-                    </p>
+                    <div className="whitespace-pre-wrap text-base font-medium text-ink">
+                      <RichMathText text={q.question_text} />
+                    </div>
+                    {q.question_image_url ? (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img
+                        src={q.question_image_url}
+                        alt={`Question ${q.position} figure`}
+                        className="max-h-56 w-auto rounded-lg border border-line object-contain bg-bg"
+                      />
+                    ) : null}
 
                     <div className="grid gap-2 sm:grid-cols-2">
                       {options.map((opt) => {
@@ -196,23 +230,35 @@ export function ExamQuestionsSection({
                           <div
                             key={opt.key}
                             className={cn(
-                              "flex items-start gap-2.5 rounded-[10px] border px-3.5 py-2.5 text-sm",
+                              "flex flex-col gap-2 rounded-[10px] border px-3.5 py-2.5 text-sm",
                               isCorrect
                                 ? "border-teal bg-teal/5 text-ink"
                                 : "border-line bg-white text-ink"
                             )}
                           >
-                            <span
-                              className={cn(
-                                "inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md font-display text-xs font-bold",
-                                isCorrect
-                                  ? "bg-teal text-white"
-                                  : "bg-bg text-ink"
-                              )}
-                            >
-                              {opt.key}
-                            </span>
-                            <span className="pt-0.5">{opt.text}</span>
+                            <div className="flex items-start gap-2.5">
+                              <span
+                                className={cn(
+                                  "inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md font-display text-xs font-bold",
+                                  isCorrect
+                                    ? "bg-teal text-white"
+                                    : "bg-bg text-ink"
+                                )}
+                              >
+                                {opt.key}
+                              </span>
+                              <span className="pt-0.5">
+                                <RichMathText text={opt.text} />
+                              </span>
+                            </div>
+                            {opt.imageUrl ? (
+                              // eslint-disable-next-line @next/next/no-img-element
+                              <img
+                                src={opt.imageUrl}
+                                alt={`Option ${opt.key} figure`}
+                                className="max-h-32 w-auto rounded border border-line object-contain bg-white"
+                              />
+                            ) : null}
                           </div>
                         );
                       })}

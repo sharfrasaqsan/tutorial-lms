@@ -14,12 +14,18 @@ export function AdminExamsTabs({
   initialTab,
   classes,
   exams,
+  totalExams,
+  currentPage,
+  pageSize,
   defaultOpensLocal,
   defaultClosesLocal,
 }: {
   initialTab: AdminExamsTab;
   classes: ExamClassOption[];
   exams: AdminExamListItem[];
+  totalExams: number;
+  currentPage: number;
+  pageSize: number;
   defaultOpensLocal: string;
   defaultClosesLocal: string;
 }) {
@@ -60,7 +66,7 @@ export function AdminExamsTabs({
               activeTab === "list" ? "bg-white/20 text-white" : "bg-bg text-ink"
             )}
           >
-            {exams.length}
+            {totalExams}
           </span>
         </button>
 
@@ -82,7 +88,7 @@ export function AdminExamsTabs({
 
       {activeTab === "list" ? (
         <div role="tabpanel" aria-label="All exams">
-          {exams.length === 0 ? (
+          {totalExams === 0 ? (
             <EmptyState
               icon={<NavIcon name="exams" />}
               title="No exams created yet"
@@ -98,7 +104,12 @@ export function AdminExamsTabs({
               }
             />
           ) : (
-            <AdminExamsListView exams={exams} />
+            <AdminExamsListView
+              exams={exams}
+              totalExams={totalExams}
+              currentPage={currentPage}
+              pageSize={pageSize}
+            />
           )}
         </div>
       ) : null}

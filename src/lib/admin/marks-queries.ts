@@ -1,6 +1,8 @@
 import "server-only";
+import { logError } from "@/lib/log";
 import { createClient } from "@/lib/supabase/server";
 import { formatColomboDateTime, formatDateOnly } from "@/lib/utils/datetime";
+import { calculatePercent, formatPercent } from "@/lib/utils/format";
 
 export type AttemptStatusLabel =
   | "Not started"
@@ -58,10 +60,13 @@ export interface PaperExamMarkEntry {
   studentId: string;
   fullName: string;
   studentCode: string;
-  marks: number;
+  status: "present" | "absent";
+  marks: number | null;
+  percentLabel: string;
 }
 
 export interface PaperExamGroup {
+  paperExamId: string;
   groupKey: string;
   classId: string;
   className: string;
@@ -69,6 +74,7 @@ export interface PaperExamGroup {
   title: string;
   examDate: string;
   examDateLabel: string;
+  maxMarks: number;
   averageLabel: string;
   entries: PaperExamMarkEntry[];
 }
@@ -88,7 +94,8 @@ export interface StudentCombinedMarkRow {
 
 export async function fetchAdminMarksOverviewData(
   activeTab: "online" | "paper",
-  requestedExamId?: string
+  requestedExamId?: string,
+  paperPagination?: { from: number; to: number }
 ): Promise<{
   exams: ExamOptionSummary[];
   selectedExam: ExamOptionSummary | null;
@@ -96,29 +103,40 @@ export async function fetchAdminMarksOverviewData(
   onlineStats: OnlineExamSummaryStats | null;
   classesWithStudents: PaperClassWithStudents[];
   paperGroups: PaperExamGroup[];
+  paperTotalCount: number;
 }> {
   const supabase = await createClient();
 
   // Only load the data needed for the active tab
   if (activeTab === "paper") {
+    const from = paperPagination?.from ?? 0;
+    const to = paperPagination?.to ?? 24;
     const [classesRes, paperMarksRes] = await Promise.all([
       supabase
         .from("classes")
         .select(
           "id, name, academic_year, enrollments(profiles(id, full_name, student_code, is_active))"
         )
+        .eq("is_archived", false)
         .order("academic_year", { ascending: false })
-        .order("name", { ascending: true }),
+        .order("name", { ascending: true })
+        .limit(100),
       supabase
-        .from("paper_marks")
+        .from("paper_exams")
         .select(
-          "id, student_id, class_id, title, exam_date, marks, classes(name, academic_year), profiles(full_name, student_code)"
+          "id, class_id, title, exam_date, max_marks, classes(name, academic_year), paper_marks(id, student_id, status, marks, profiles(full_name, student_code))",
+          { count: "exact" }
         )
         .order("exam_date", { ascending: false })
-        .order("created_at", { ascending: false }),
+        .order("created_at", { ascending: false })
+        .range(from, to),
     ]);
 
     if (classesRes.error || paperMarksRes.error) {
+      await logError(
+        "admin.marks.paperList",
+        classesRes.error ?? paperMarksRes.error
+      );
       throw new Error("Failed to load paper marks data.");
     }
 
@@ -166,55 +184,68 @@ export async function fetchAdminMarksOverviewData(
       }
     );
 
-    const rawPaperRows = (paperMarksRes.data ?? []) as unknown as Array<{
+    const rawPaperExams = (paperMarksRes.data ?? []) as unknown as Array<{
       id: string;
-      student_id: string;
       class_id: string;
       title: string;
       exam_date: string;
-      marks: number | string;
+      max_marks: number | string;
       classes: { name: string; academic_year: number } | null;
-      profiles: { full_name: string; student_code: string | null } | null;
+      paper_marks: Array<{
+        id: string;
+        student_id: string;
+        status: "present" | "absent";
+        marks: number | string | null;
+        profiles: { full_name: string; student_code: string | null } | null;
+      }> | null;
     }>;
 
-    const groupMap = new Map<string, PaperExamGroup>();
-    for (const row of rawPaperRows) {
-      const key = `${row.class_id}::${row.exam_date}::${row.title}`;
-      let group = groupMap.get(key);
-      if (!group) {
-        group = {
-          groupKey: key,
-          classId: row.class_id,
-          className: row.classes?.name ?? "Class",
-          academicYear: row.classes?.academic_year ?? 0,
-          title: row.title,
-          examDate: row.exam_date,
-          examDateLabel: formatDateOnly(row.exam_date),
-          averageLabel: "—",
-          entries: [],
-        };
-        groupMap.set(key, group);
-      }
+    const paperGroups: PaperExamGroup[] = rawPaperExams.map((exam) => {
+      const maxMarks = Number(exam.max_marks) || 100;
+      const entries: PaperExamMarkEntry[] = (exam.paper_marks ?? [])
+        .map((row) => {
+          const isAbsent = row.status === "absent" || row.marks === null;
+          const numericMarks = isAbsent ? null : Number(row.marks);
+          return {
+            markId: row.id,
+            studentId: row.student_id,
+            fullName: row.profiles?.full_name ?? "Student",
+            studentCode: row.profiles?.student_code ?? "—",
+            status: (isAbsent ? "absent" : "present") as "present" | "absent",
+            marks: numericMarks,
+            percentLabel:
+              numericMarks !== null
+                ? `${formatPercent(numericMarks, maxMarks)}%`
+                : "Absent",
+          };
+        })
+        .sort((a, b) => a.studentCode.localeCompare(b.studentCode));
 
-      group.entries.push({
-        markId: row.id,
-        studentId: row.student_id,
-        fullName: row.profiles?.full_name ?? "Student",
-        studentCode: row.profiles?.student_code ?? "—",
-        marks: Number(row.marks),
-      });
-    }
+      const presentEntries = entries.filter(
+        (e): e is PaperExamMarkEntry & { marks: number } =>
+          e.status === "present" && e.marks !== null
+      );
 
-    const paperGroups = Array.from(groupMap.values()).map((group) => {
-      group.entries.sort((a, b) => a.studentCode.localeCompare(b.studentCode));
-      const avg =
-        group.entries.length > 0
-          ? group.entries.reduce((acc, e) => acc + e.marks, 0) /
-            group.entries.length
-          : 0;
+      const avgPercent =
+        presentEntries.length > 0
+          ? presentEntries.reduce(
+              (acc, e) => acc + calculatePercent(e.marks, maxMarks),
+              0
+            ) / presentEntries.length
+          : null;
+
       return {
-        ...group,
-        averageLabel: `${avg.toFixed(1)}%`,
+        paperExamId: exam.id,
+        groupKey: exam.id,
+        classId: exam.class_id,
+        className: exam.classes?.name ?? "Class",
+        academicYear: exam.classes?.academic_year ?? 0,
+        title: exam.title,
+        examDate: exam.exam_date,
+        examDateLabel: formatDateOnly(exam.exam_date),
+        maxMarks,
+        averageLabel: avgPercent !== null ? `${avgPercent.toFixed(1)}%` : "—",
+        entries,
       };
     });
 
@@ -225,6 +256,7 @@ export async function fetchAdminMarksOverviewData(
       onlineStats: null,
       classesWithStudents,
       paperGroups,
+      paperTotalCount: paperMarksRes.count ?? paperGroups.length,
     };
   }
 
@@ -233,9 +265,11 @@ export async function fetchAdminMarksOverviewData(
     .select(
       "id, class_id, title, opens_at, closes_at, is_published, classes(name, academic_year)"
     )
-    .order("opens_at", { ascending: false });
+    .order("opens_at", { ascending: false })
+    .limit(200);
 
   if (examsRes.error) {
+    await logError("admin.marks.examsList", examsRes.error);
     throw new Error("Failed to load exams.");
   }
 
@@ -271,25 +305,27 @@ export async function fetchAdminMarksOverviewData(
   let onlineStats: OnlineExamSummaryStats | null = null;
 
   if (selectedExam) {
-    // Always finalize any expired unsubmitted attempts before reading results
-    await supabase.rpc("finalize_expired_attempts", {
-      p_exam_id: selectedExam.id,
-    });
-
     const [enrolledRes, attemptsRes] = await Promise.all([
       supabase
         .from("enrollments")
         .select("student_id, profiles(id, full_name, student_code)")
-        .eq("class_id", selectedExam.classId),
+        .eq("class_id", selectedExam.classId)
+        .limit(1000),
       supabase
         .from("attempts")
         .select(
           "id, student_id, deadline_at, submitted_at, correct_count, total_questions, violation_count, profiles(id, full_name, student_code)"
         )
-        .eq("exam_id", selectedExam.id),
+        .eq("exam_id", selectedExam.id)
+        .limit(1000),
     ]);
 
     if (enrolledRes.error || attemptsRes.error) {
+      await logError(
+        "admin.marks.onlineResults",
+        enrolledRes.error ?? attemptsRes.error,
+        { examId: selectedExam.id, classId: selectedExam.classId }
+      );
       throw new Error("Failed to load exam attempts.");
     }
 
@@ -447,6 +483,7 @@ export async function fetchAdminMarksOverviewData(
     onlineStats,
     classesWithStudents: [],
     paperGroups: [],
+    paperTotalCount: 0,
   };
 }
 
@@ -461,18 +498,29 @@ export async function fetchStudentCombinedMarksForAdmin(
       .select(
         "id, exam_id, deadline_at, submitted_at, correct_count, total_questions, exams(id, title, classes(name, academic_year))"
       )
-      .eq("student_id", studentId),
+      .eq("student_id", studentId)
+      .order("submitted_at", { ascending: false })
+      .limit(200),
     supabase
       .from("paper_marks")
-      .select("id, title, exam_date, marks, classes(name, academic_year)")
-      .eq("student_id", studentId),
+      .select(
+        "id, status, marks, paper_exams(id, title, exam_date, max_marks, classes(name, academic_year))"
+      )
+      .eq("student_id", studentId)
+      .order("created_at", { ascending: false })
+      .limit(200),
   ]);
 
   if (attemptsRes.error || paperRes.error) {
+    await logError(
+      "admin.marks.studentHistory",
+      attemptsRes.error ?? paperRes.error,
+      { studentId }
+    );
     throw new Error("Failed to load student marks.");
   }
 
-  let rawAttempts = (attemptsRes.data ?? []) as unknown as Array<{
+  const rawAttempts = (attemptsRes.data ?? []) as unknown as Array<{
     id: string;
     exam_id: string;
     deadline_at: string;
@@ -485,36 +533,6 @@ export async function fetchStudentCombinedMarksForAdmin(
       classes: { name: string; academic_year: number } | null;
     } | null;
   }>;
-
-  const nowMs = Date.now();
-  const expiredExamIds = Array.from(
-    new Set(
-      rawAttempts
-        .filter(
-          (a) =>
-            a.submitted_at === null &&
-            new Date(a.deadline_at).getTime() <= nowMs
-        )
-        .map((a) => a.exam_id)
-    )
-  );
-
-  if (expiredExamIds.length > 0) {
-    await Promise.all(
-      expiredExamIds.map((examId) =>
-        supabase.rpc("finalize_expired_attempts", { p_exam_id: examId })
-      )
-    );
-    const refreshed = await supabase
-      .from("attempts")
-      .select(
-        "id, exam_id, deadline_at, submitted_at, correct_count, total_questions, exams(id, title, classes(name, academic_year))"
-      )
-      .eq("student_id", studentId);
-    if (!refreshed.error && refreshed.data) {
-      rawAttempts = refreshed.data as unknown as typeof rawAttempts;
-    }
-  }
 
   const combined: StudentCombinedMarkRow[] = [];
 
@@ -555,24 +573,37 @@ export async function fetchStudentCombinedMarksForAdmin(
 
   const rawPapers = (paperRes.data ?? []) as unknown as Array<{
     id: string;
-    title: string;
-    exam_date: string;
-    marks: number | string;
-    classes: { name: string; academic_year: number } | null;
+    status: "present" | "absent";
+    marks: number | string | null;
+    paper_exams: {
+      id: string;
+      title: string;
+      exam_date: string;
+      max_marks: number | string;
+      classes: { name: string; academic_year: number } | null;
+    } | null;
   }>;
 
   for (const p of rawPapers) {
-    const score = Number(p.marks).toFixed(1);
+    if (!p.paper_exams) continue;
+    const isAbsent = p.status === "absent" || p.marks === null;
+    const maxMarks = Number(p.paper_exams.max_marks) || 100;
+    const numericMarks = isAbsent ? null : Number(p.marks);
+
     combined.push({
       id: `paper-${p.id}`,
       type: "Paper",
-      title: p.title,
-      className: p.classes?.name ?? "Class",
-      academicYear: p.classes?.academic_year ?? 0,
-      dateLabel: formatDateOnly(p.exam_date),
-      sortDateMs: new Date(`${p.exam_date}T12:00:00+05:30`).getTime(),
-      scoreLabel: `${score}%`,
-      detailLabel: `${score} / 100`,
+      title: p.paper_exams.title,
+      className: p.paper_exams.classes?.name ?? "Class",
+      academicYear: p.paper_exams.classes?.academic_year ?? 0,
+      dateLabel: formatDateOnly(p.paper_exams.exam_date),
+      sortDateMs: new Date(`${p.paper_exams.exam_date}T12:00:00+05:30`).getTime(),
+      scoreLabel:
+        numericMarks !== null
+          ? `${formatPercent(numericMarks, maxMarks)}%`
+          : "Absent",
+      detailLabel:
+        numericMarks !== null ? `${numericMarks} / ${maxMarks}` : "Absent",
     });
   }
 

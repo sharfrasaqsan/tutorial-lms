@@ -1,6 +1,6 @@
 "use client";
 
-import { useActionState, useState } from "react";
+import { useActionState, useEffect, useRef, useState } from "react";
 import { Button, Input } from "@/components/ui";
 import { signInAction, type SignInActionState } from "@/lib/auth/actions";
 
@@ -13,6 +13,20 @@ const initialState: SignInActionState = {
   error: null,
 };
 
+const TURNSTILE_SITE_KEY = process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY ?? "";
+
+declare global {
+  interface Window {
+    turnstile?: {
+      render: (
+        container: HTMLElement,
+        options: { sitekey: string; theme?: "light" | "dark" | "auto" }
+      ) => string;
+      reset: (widgetId?: string) => void;
+    };
+  }
+}
+
 export function LoginForm({
   initialNotice = null,
   nextPath = null,
@@ -23,6 +37,50 @@ export function LoginForm({
   );
   const [identifier, setIdentifier] = useState("");
   const [showPassword, setShowPassword] = useState(false);
+  const turnstileContainerRef = useRef<HTMLDivElement>(null);
+  const turnstileWidgetIdRef = useRef<string | null>(null);
+
+  const showTurnstile = Boolean(state.requiresChallenge && TURNSTILE_SITE_KEY);
+
+  useEffect(() => {
+    if (!showTurnstile || !turnstileContainerRef.current) return;
+
+    function renderWidget() {
+      if (!turnstileContainerRef.current || !window.turnstile) return;
+      if (turnstileWidgetIdRef.current) {
+        window.turnstile.reset(turnstileWidgetIdRef.current);
+        return;
+      }
+      turnstileWidgetIdRef.current = window.turnstile.render(
+        turnstileContainerRef.current,
+        {
+          sitekey: TURNSTILE_SITE_KEY,
+          theme: "light",
+        }
+      );
+    }
+
+    if (window.turnstile) {
+      renderWidget();
+      return;
+    }
+
+    const existingScript = document.querySelector<HTMLScriptElement>(
+      'script[src^="https://challenges.cloudflare.com/turnstile/v0/api.js"]'
+    );
+    if (existingScript) {
+      existingScript.addEventListener("load", renderWidget, { once: true });
+      return;
+    }
+
+    const script = document.createElement("script");
+    script.src =
+      "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit";
+    script.async = true;
+    script.defer = true;
+    script.addEventListener("load", renderWidget, { once: true });
+    document.head.appendChild(script);
+  }, [showTurnstile, state]);
 
   const errorMessage = state.error ?? initialNotice;
 
@@ -72,6 +130,10 @@ export function LoginForm({
           {showPassword ? "Hide" : "Show"}
         </button>
       </div>
+
+      {showTurnstile ? (
+        <div ref={turnstileContainerRef} className="min-h-[65px]" />
+      ) : null}
 
       <Button
         type="submit"

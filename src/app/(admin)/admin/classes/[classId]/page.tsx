@@ -19,6 +19,7 @@ interface ClassDetailRow {
   id: string;
   name: string;
   academic_year: number;
+  is_archived: boolean;
 }
 
 interface EnrollmentJoinRow {
@@ -56,7 +57,7 @@ async function ClassDetailContent({
   const [classRes, enrolledRes, activeStudentsRes] = await Promise.all([
     supabase
       .from("classes")
-      .select("id, name, academic_year")
+      .select("id, name, academic_year, is_archived")
       .eq("id", classId)
       .maybeSingle<ClassDetailRow>(),
     supabase
@@ -113,7 +114,12 @@ async function ClassDetailContent({
           className="mt-1 mb-0"
           eyebrow="Class"
           title={cls.name}
-          actions={<Badge variant="ink">{cls.academic_year}</Badge>}
+          actions={
+            <div className="flex items-center gap-2">
+              <Badge variant="ink">{cls.academic_year}</Badge>
+              {cls.is_archived ? <Badge variant="muted">Archived</Badge> : null}
+            </div>
+          }
         />
       </div>
 
@@ -122,6 +128,7 @@ async function ClassDetailContent({
         classId={cls.id}
         className={cls.name}
         academicYear={cls.academic_year}
+        isArchived={cls.is_archived}
         enrolledStudents={enrolledStudents}
         availableStudents={availableStudents}
       />

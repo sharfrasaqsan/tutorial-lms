@@ -1,12 +1,19 @@
 import { Suspense } from "react";
 import type { Metadata } from "next";
 import { NavIcon } from "@/components/layout/NavIcons";
-import { EmptyState, ListSkeleton, PageHeader } from "@/components/ui";
+import {
+  Card,
+  EmptyState,
+  ListSkeleton,
+  PageHeader,
+  Pagination,
+} from "@/components/ui";
 import { requireStudent } from "@/lib/auth/session";
 import { COLLEGE_NAME } from "@/lib/constants";
 import { createClient } from "@/lib/supabase/server";
 import { formatColomboDate } from "@/lib/utils/datetime";
 import { formatFileSize } from "@/lib/utils/format";
+import { parsePaginationParams } from "@/lib/utils/pagination";
 import type { StudentNoteItem } from "./StudentNoteButton";
 import { StudentNotesGroup } from "./StudentNotesGroup";
 
@@ -28,9 +35,17 @@ interface StudentNoteRow {
   created_at: string;
 }
 
-async function StudentNotesContent() {
+async function StudentNotesContent({
+  searchParams,
+}: {
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+}) {
   await requireStudent();
-  const supabase = await createClient();
+  const [resolvedParams, supabase] = await Promise.all([
+    searchParams,
+    createClient(),
+  ]);
+  const { page, pageSize, from, to } = parsePaginationParams(resolvedParams, 25);
 
   // RLS limits both queries to classes the student is enrolled in.
   // file_path is intentionally excluded so storage paths never reach the client.
@@ -42,8 +57,9 @@ async function StudentNotesContent() {
       .order("name", { ascending: true }),
     supabase
       .from("notes")
-      .select("id, class_id, title, file_size, created_at")
-      .order("created_at", { ascending: false }),
+      .select("id, class_id, title, file_size, created_at", { count: "exact" })
+      .order("created_at", { ascending: false })
+      .range(from, to),
   ]);
 
   if (classesRes.error || notesRes.error) {
@@ -52,6 +68,7 @@ async function StudentNotesContent() {
 
   const classes: StudentClassRow[] = classesRes.data ?? [];
   const rawNotes: StudentNoteRow[] = notesRes.data ?? [];
+  const totalNotes = notesRes.count ?? rawNotes.length;
 
   if (classes.length === 0) {
     return (
@@ -82,7 +99,7 @@ async function StudentNotesContent() {
     }))
     .filter((group) => group.notes.length > 0);
 
-  if (groupsWithNotes.length === 0) {
+  if (totalNotes === 0 || groupsWithNotes.length === 0) {
     return (
       <EmptyState
         icon={<NavIcon name="notes" />}
@@ -103,11 +120,26 @@ async function StudentNotesContent() {
           notes={notes}
         />
       ))}
+
+      {totalNotes > pageSize ? (
+        <Card className="overflow-hidden p-0">
+          <Pagination
+            currentPage={page}
+            totalItems={totalNotes}
+            pageSize={pageSize}
+            itemLabel="notes"
+          />
+        </Card>
+      ) : null}
     </div>
   );
 }
 
-export default function StudentNotesPage() {
+export default function StudentNotesPage({
+  searchParams,
+}: {
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+}) {
   return (
     <>
       <PageHeader
@@ -115,7 +147,7 @@ export default function StudentNotesPage() {
         description="Tap any study note to open the PDF."
       />
       <Suspense fallback={<ListSkeleton rows={4} label="Loading class notes" />}>
-        <StudentNotesContent />
+        <StudentNotesContent searchParams={searchParams} />
       </Suspense>
     </>
   );

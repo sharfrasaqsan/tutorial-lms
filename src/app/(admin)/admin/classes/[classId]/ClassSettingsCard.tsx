@@ -4,7 +4,9 @@ import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Button, Card, Input } from "@/components/ui";
 import {
+  archiveClassAction,
   deleteClassAction,
+  unarchiveClassAction,
   updateClassAction,
 } from "@/lib/admin/classes-actions";
 
@@ -12,17 +14,20 @@ export interface ClassSettingsCardProps {
   classId: string;
   initialName: string;
   initialYear: number;
+  initialArchived: boolean;
 }
 
 export function ClassSettingsCard({
   classId,
   initialName,
   initialYear,
+  initialArchived,
 }: ClassSettingsCardProps) {
   const router = useRouter();
   const [name, setName] = useState(initialName);
   const [year, setYear] = useState(String(initialYear));
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [confirmName, setConfirmName] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [savedMsg, setSavedMsg] = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
@@ -46,15 +51,37 @@ export function ClassSettingsCard({
     });
   }
 
+  function handleToggleArchive() {
+    setError(null);
+    setSavedMsg(null);
+
+    startTransition(async () => {
+      const result = initialArchived
+        ? await unarchiveClassAction(classId)
+        : await archiveClassAction(classId);
+      if (!result.ok) {
+        setError(result.error);
+        return;
+      }
+      setSavedMsg(result.message ?? "Updated class archive state.");
+      router.refresh();
+    });
+  }
+
   function handleDelete() {
     setError(null);
     setSavedMsg(null);
+    if (confirmName.trim() !== initialName) {
+      setError(`Type "${initialName}" to confirm deletion.`);
+      return;
+    }
 
     startTransition(async () => {
       const result = await deleteClassAction(classId);
       if (!result.ok) {
         setError(result.error);
         setConfirmDelete(false);
+        setConfirmName("");
         return;
       }
       router.push("/admin/classes");
@@ -91,12 +118,29 @@ export function ClassSettingsCard({
           </Button>
         </form>
 
-        <div className="flex flex-wrap items-center gap-2 border-t border-line pt-4 lg:border-t-0 lg:pt-0">
+        <div className="flex flex-wrap items-end gap-2 border-t border-line pt-4 lg:border-t-0 lg:pt-0">
+          <Button
+            variant="secondary"
+            disabled={isPending}
+            onClick={handleToggleArchive}
+          >
+            {initialArchived ? "Unarchive class" : "Archive class"}
+          </Button>
+
           {confirmDelete ? (
-            <>
+            <div className="flex flex-wrap items-end gap-2">
+              <div className="w-48">
+                <Input
+                  label={`Type "${initialName}"`}
+                  value={confirmName}
+                  onChange={(e) => setConfirmName(e.target.value)}
+                  disabled={isPending}
+                />
+              </div>
               <Button
                 variant="primary"
                 isLoading={isPending}
+                disabled={confirmName.trim() !== initialName}
                 onClick={handleDelete}
               >
                 Confirm delete class
@@ -104,11 +148,14 @@ export function ClassSettingsCard({
               <Button
                 variant="secondary"
                 disabled={isPending}
-                onClick={() => setConfirmDelete(false)}
+                onClick={() => {
+                  setConfirmDelete(false);
+                  setConfirmName("");
+                }}
               >
                 Cancel
               </Button>
-            </>
+            </div>
           ) : (
             <Button
               variant="secondary"
@@ -116,6 +163,7 @@ export function ClassSettingsCard({
               onClick={() => {
                 setError(null);
                 setSavedMsg(null);
+                setConfirmName("");
                 setConfirmDelete(true);
               }}
             >

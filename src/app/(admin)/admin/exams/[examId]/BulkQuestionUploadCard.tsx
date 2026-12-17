@@ -223,8 +223,9 @@ export function BulkQuestionUploadCard({
           <p className="mt-1 text-sm text-muted">
             Columns required: <code>question</code>, <code>option_a</code>,{" "}
             <code>option_b</code>, <code>option_c</code>, <code>option_d</code>,{" "}
-            <code>correct</code> (A, B, C, or D). Every row is validated before
-            importing.
+            <code>correct</code> (A, B, C, or D), plus optional{" "}
+            <code>image</code>. Bundling images inside a ZIP is not supported;
+            attach images per question in the editor after import.
           </p>
         </div>
 

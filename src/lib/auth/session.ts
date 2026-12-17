@@ -4,7 +4,7 @@ import { redirect } from "next/navigation";
 import { connection } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 
-export type UserRole = "admin" | "student";
+export type UserRole = "admin" | "assistant" | "student";
 
 export interface Profile {
   id: string;
@@ -12,6 +12,7 @@ export interface Profile {
   full_name: string;
   student_code: string | null;
   is_active: boolean;
+  must_change_password: boolean;
   created_at: string;
 }
 
@@ -33,7 +34,9 @@ export const getCurrentProfile = cache(async (): Promise<Profile | null> => {
 
   const { data: profile, error: profileError } = await supabase
     .from("profiles")
-    .select("id, role, full_name, student_code, is_active, created_at")
+    .select(
+      "id, role, full_name, student_code, is_active, must_change_password, created_at"
+    )
     .eq("id", userId)
     .maybeSingle<Profile>();
 
@@ -52,13 +55,29 @@ export async function requireAdmin(): Promise<Profile> {
   }
 
   if (profile.role !== "admin") {
+    redirect(profile.role === "assistant" ? "/admin/notes" : "/home");
+  }
+
+  return profile;
+}
+
+export async function requireStaff(): Promise<Profile> {
+  const profile = await getCurrentProfile();
+
+  if (!profile || !profile.is_active) {
+    redirect("/login");
+  }
+
+  if (profile.role !== "admin" && profile.role !== "assistant") {
     redirect("/home");
   }
 
   return profile;
 }
 
-export async function requireStudent(): Promise<Profile> {
+export async function requireStudent(options?: {
+  allowMustChangePassword?: boolean;
+}): Promise<Profile> {
   const profile = await getCurrentProfile();
 
   if (!profile || !profile.is_active) {
@@ -66,7 +85,11 @@ export async function requireStudent(): Promise<Profile> {
   }
 
   if (profile.role !== "student") {
-    redirect("/admin");
+    redirect(profile.role === "assistant" ? "/admin/notes" : "/admin");
+  }
+
+  if (!options?.allowMustChangePassword && profile.must_change_password) {
+    redirect("/account?forced=1");
   }
 
   return profile;

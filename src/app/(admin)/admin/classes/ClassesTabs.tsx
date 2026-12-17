@@ -13,10 +13,20 @@ export type ClassesTab = "list" | "create";
 export function ClassesTabs({
   initialTab,
   classes,
+  totalClasses,
+  archivedCount,
+  showArchived,
+  currentPage,
+  pageSize,
   defaultYear,
 }: {
   initialTab: ClassesTab;
   classes: ClassListItem[];
+  totalClasses: number;
+  archivedCount: number;
+  showArchived: boolean;
+  currentPage: number;
+  pageSize: number;
   defaultYear: number;
 }) {
   const [activeTab, setActiveTab] = useState<ClassesTab>(initialTab);
@@ -56,7 +66,7 @@ export function ClassesTabs({
               activeTab === "list" ? "bg-white/20 text-white" : "bg-bg text-ink"
             )}
           >
-            {classes.length}
+            {totalClasses}
           </span>
         </button>
 
@@ -78,7 +88,7 @@ export function ClassesTabs({
 
       {activeTab === "list" ? (
         <div role="tabpanel" aria-label="All classes">
-          {classes.length === 0 ? (
+          {totalClasses === 0 && archivedCount === 0 ? (
             <EmptyState
               icon={<NavIcon name="classes" />}
               title="No classes created yet"
@@ -94,7 +104,14 @@ export function ClassesTabs({
               }
             />
           ) : (
-            <ClassesListView classes={classes} />
+            <ClassesListView
+              classes={classes}
+              totalClasses={totalClasses}
+              archivedCount={archivedCount}
+              showArchived={showArchived}
+              currentPage={currentPage}
+              pageSize={pageSize}
+            />
           )}
         </div>
       ) : null}

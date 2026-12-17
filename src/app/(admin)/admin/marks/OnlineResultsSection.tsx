@@ -15,6 +15,7 @@ import {
   type BadgeVariant,
 } from "@/components/ui";
 import { reopenAttemptAction } from "@/lib/admin/marks-actions";
+import { buildCsvContent } from "@/lib/utils/csv";
 
 const ONLINE_RESULTS_PAGE_SIZE = 25;
 import type {
@@ -37,13 +38,6 @@ function statusBadgeVariant(status: AttemptStatusLabel): BadgeVariant {
     case "Not started":
       return "neutral";
   }
-}
-
-function escapeCsvCell(value: string): string {
-  if (/[",\r\n]/.test(value)) {
-    return `"${value.replaceAll('"', '""')}"`;
-  }
-  return value;
 }
 
 export function OnlineResultsSection({
@@ -181,9 +175,9 @@ export function OnlineResultsSection({
       "Submitted At (Asia/Colombo)",
     ];
 
-    const lines = [
-      header.map(escapeCsvCell).join(","),
-      ...sortedRows.map((row) => {
+    const csvContent = buildCsvContent(
+      header,
+      sortedRows.map((row) => {
         const rank = rankByStudentId.get(row.studentId);
         return [
           rank !== undefined ? String(rank) : "",
@@ -195,13 +189,9 @@ export function OnlineResultsSection({
           row.percentage !== null ? row.percentage.toFixed(1) : "",
           row.attemptId ? String(row.violationCount) : "",
           row.submittedAtLabel === "—" ? "" : row.submittedAtLabel,
-        ]
-          .map(escapeCsvCell)
-          .join(",");
-      }),
-    ];
-
-    const csvContent = "\uFEFF" + lines.join("\r\n");
+        ];
+      })
+    );
     const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
@@ -445,15 +435,15 @@ export function OnlineResultsSection({
             <table className="w-full border-collapse text-left text-sm">
               <thead>
                 <tr className="border-b border-line bg-bg text-xs font-semibold uppercase tracking-wider text-muted">
-                  <th className="px-5 py-3">Rank</th>
-                  <th className="px-5 py-3">Student ID</th>
-                  <th className="px-5 py-3">Name</th>
-                  <th className="px-5 py-3">Status</th>
-                  <th className="px-5 py-3">Correct</th>
-                  <th className="px-5 py-3">Percentage</th>
-                  <th className="px-5 py-3">Violations</th>
-                  <th className="px-5 py-3">Submitted (Asia/Colombo)</th>
-                  <th className="px-5 py-3 text-right">Action</th>
+                  <th className="px-3 py-3">Rank</th>
+                  <th className="px-3 py-3">ID</th>
+                  <th className="px-3 py-3">Name</th>
+                  <th className="px-3 py-3">Status</th>
+                  <th className="px-3 py-3">Correct</th>
+                  <th className="px-3 py-3">Score</th>
+                  <th className="px-3 py-3">Violations</th>
+                  <th className="hidden px-3 py-3 lg:table-cell">Submitted</th>
+                  <th className="px-3 py-3 text-right">Action</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-line">
@@ -461,7 +451,7 @@ export function OnlineResultsSection({
                   const rank = rankByStudentId.get(row.studentId);
                   return (
                   <tr key={row.studentId} className="hover:bg-bg/60">
-                    <td className="whitespace-nowrap px-5 py-3.5">
+                    <td className="whitespace-nowrap px-3 py-3">
                       {rank !== undefined ? (
                         <Badge variant={rankBadgeVariant(row.studentId, rank)}>
                           #{rank}
@@ -470,10 +460,10 @@ export function OnlineResultsSection({
                         <span className="text-muted">—</span>
                       )}
                     </td>
-                    <td className="whitespace-nowrap px-5 py-3.5 font-display font-semibold text-ink">
+                    <td className="whitespace-nowrap px-3 py-3 font-display font-semibold text-ink">
                       {row.studentCode}
                     </td>
-                    <td className="px-5 py-3.5 font-medium text-ink">
+                    <td className="px-3 py-3 font-medium text-ink">
                       <Link
                         href={`/admin/students/${row.studentId}`}
                         className="hover:text-accent hover:underline"
@@ -481,20 +471,20 @@ export function OnlineResultsSection({
                         {row.fullName}
                       </Link>
                     </td>
-                    <td className="whitespace-nowrap px-5 py-3.5">
+                    <td className="whitespace-nowrap px-3 py-3">
                       <Badge variant={statusBadgeVariant(row.status)}>
                         {row.status}
                       </Badge>
                     </td>
-                    <td className="whitespace-nowrap px-5 py-3.5 text-ink">
+                    <td className="whitespace-nowrap px-3 py-3 text-ink">
                       {row.correctCount !== null && row.totalQuestions !== null
                         ? `${row.correctCount} / ${row.totalQuestions}`
                         : "—"}
                     </td>
-                    <td className="whitespace-nowrap px-5 py-3.5 font-display font-semibold text-ink">
+                    <td className="whitespace-nowrap px-3 py-3 font-display font-semibold text-ink">
                       {row.percentageLabel}
                     </td>
-                    <td className="whitespace-nowrap px-5 py-3.5">
+                    <td className="whitespace-nowrap px-3 py-3">
                       {row.attemptId ? (
                         row.violationCount > 0 ? (
                           <Badge variant="accent">{row.violationCount}</Badge>
@@ -505,20 +495,21 @@ export function OnlineResultsSection({
                         <span className="text-xs text-muted">—</span>
                       )}
                     </td>
-                    <td className="whitespace-nowrap px-5 py-3.5 text-muted">
+                    <td className="hidden whitespace-nowrap px-3 py-3 text-xs text-muted lg:table-cell">
                       {row.submittedAtLabel}
                     </td>
-                    <td className="whitespace-nowrap px-5 py-3.5 text-right">
+                    <td className="whitespace-nowrap px-3 py-3 text-right">
                       {row.attemptId ? (
                         <Button
                           variant="secondary"
+                          aria-label={`Reopen attempt for ${row.fullName}`}
                           onClick={() => {
                             setReopenError(null);
                             setExtraMinutes("15");
                             setReopenTarget(row);
                           }}
                         >
-                          Reopen attempt
+                          Reopen
                         </Button>
                       ) : (
                         <span className="text-xs text-muted">—</span>

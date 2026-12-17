@@ -13,6 +13,8 @@ export interface ShuffledDisplayOption {
   originalKey: McqOption;
   /** Plain-text option content. */
   text: string;
+  /** Optional short-lived signed image URL for this option. */
+  imageUrl?: string | null;
 }
 
 /**
@@ -68,13 +70,37 @@ export function buildShuffledOptions(
     option_b: string;
     option_c: string;
     option_d: string;
+    option_a_image_url?: string | null;
+    option_b_image_url?: string | null;
+    option_c_image_url?: string | null;
+    option_d_image_url?: string | null;
   }
 ): ShuffledDisplayOption[] {
-  const pool: Array<{ originalKey: McqOption; text: string }> = [
-    { originalKey: "A", text: options.option_a },
-    { originalKey: "B", text: options.option_b },
-    { originalKey: "C", text: options.option_c },
-    { originalKey: "D", text: options.option_d },
+  const pool: Array<{
+    originalKey: McqOption;
+    text: string;
+    imageUrl: string | null;
+  }> = [
+    {
+      originalKey: "A",
+      text: options.option_a,
+      imageUrl: options.option_a_image_url ?? null,
+    },
+    {
+      originalKey: "B",
+      text: options.option_b,
+      imageUrl: options.option_b_image_url ?? null,
+    },
+    {
+      originalKey: "C",
+      text: options.option_c,
+      imageUrl: options.option_c_image_url ?? null,
+    },
+    {
+      originalKey: "D",
+      text: options.option_d,
+      imageUrl: options.option_d_image_url ?? null,
+    },
   ];
 
   const nextRandom = createMulberry32(
@@ -95,5 +121,6 @@ export function buildShuffledOptions(
     displayLetter: DISPLAY_LETTERS[index] ?? "A",
     originalKey: entry.originalKey,
     text: entry.text,
+    ...(entry.imageUrl ? { imageUrl: entry.imageUrl } : {}),
   }));
 }

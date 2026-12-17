@@ -1,17 +1,34 @@
 import type { Metadata, Viewport } from "next";
-import { Bricolage_Grotesque, Inter } from "next/font/google";
+import localFont from "next/font/local";
+import { ServiceWorkerRegistrar } from "@/components/pwa/ServiceWorkerRegistrar";
 import "./globals.css";
 
-const bricolageGrotesque = Bricolage_Grotesque({
+const bricolageGrotesque = localFont({
+  src: "./fonts/bricolage-grotesque-latin-wght-normal.woff2",
   variable: "--font-bricolage",
-  subsets: ["latin"],
   display: "swap",
+  weight: "200 800",
 });
 
-const inter = Inter({
+const inter = localFont({
+  src: "./fonts/inter-latin-wght-normal.woff2",
   variable: "--font-inter",
-  subsets: ["latin"],
   display: "swap",
+  weight: "100 900",
+});
+
+const notoSansSinhala = localFont({
+  src: "./fonts/noto-sans-sinhala-sinhala-wght-normal.woff2",
+  variable: "--font-sinhala",
+  display: "swap",
+  weight: "100 900",
+});
+
+const notoSansTamil = localFont({
+  src: "./fonts/noto-sans-tamil-tamil-wght-normal.woff2",
+  variable: "--font-tamil",
+  display: "swap",
+  weight: "100 900",
 });
 
 export const metadata: Metadata = {
@@ -35,9 +52,10 @@ export default function RootLayout({
   return (
     <html
       lang="en"
-      className={`${bricolageGrotesque.variable} ${inter.variable} h-full antialiased`}
+      className={`${bricolageGrotesque.variable} ${inter.variable} ${notoSansSinhala.variable} ${notoSansTamil.variable} h-full antialiased`}
     >
       <body className="min-h-full flex flex-col bg-bg text-ink font-sans">
+        <ServiceWorkerRegistrar />
         {children}
       </body>
     </html>

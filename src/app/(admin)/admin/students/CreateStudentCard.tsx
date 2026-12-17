@@ -109,10 +109,10 @@ export function CreateStudentCard({ classes }: { classes: ClassOption[] }) {
               <div className="flex items-end gap-2">
                 <div className="min-w-0 flex-1">
                   <Input
-                    label="Initial password (min 6 characters)"
+                    label="Initial password (min 8 characters)"
                     name="password"
                     type="text"
-                    placeholder="k7m4-p9x2"
+                    placeholder="k7m4-p9x2-m3n8"
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     autoComplete="off"

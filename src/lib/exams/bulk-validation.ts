@@ -1,6 +1,10 @@
 import type { QuestionDraftInput } from "@/lib/admin/exams-actions";
 import type { McqOption } from "./status";
 
+export const MAX_QUESTION_TEXT_LENGTH = 2000;
+export const MAX_OPTION_TEXT_LENGTH = 500;
+export const MAX_BULK_QUESTION_ROWS = 500;
+
 export interface PreviewQuestionRow {
   spreadsheetRow: number;
   position: number;
@@ -43,18 +47,42 @@ export function validatePreviewRow(
 
   if (!question_text) {
     rowErrors.push(`Row ${spreadsheetRow}: question is empty`);
+  } else if (question_text.length > MAX_QUESTION_TEXT_LENGTH) {
+    rowErrors.push(
+      `Row ${spreadsheetRow}: question cannot exceed ${MAX_QUESTION_TEXT_LENGTH} characters`
+    );
   }
+
   if (!option_a) {
     rowErrors.push(`Row ${spreadsheetRow}: option_a is empty`);
+  } else if (option_a.length > MAX_OPTION_TEXT_LENGTH) {
+    rowErrors.push(
+      `Row ${spreadsheetRow}: option_a cannot exceed ${MAX_OPTION_TEXT_LENGTH} characters`
+    );
   }
+
   if (!option_b) {
     rowErrors.push(`Row ${spreadsheetRow}: option_b is empty`);
+  } else if (option_b.length > MAX_OPTION_TEXT_LENGTH) {
+    rowErrors.push(
+      `Row ${spreadsheetRow}: option_b cannot exceed ${MAX_OPTION_TEXT_LENGTH} characters`
+    );
   }
+
   if (!option_c) {
     rowErrors.push(`Row ${spreadsheetRow}: option_c is empty`);
+  } else if (option_c.length > MAX_OPTION_TEXT_LENGTH) {
+    rowErrors.push(
+      `Row ${spreadsheetRow}: option_c cannot exceed ${MAX_OPTION_TEXT_LENGTH} characters`
+    );
   }
+
   if (!option_d) {
     rowErrors.push(`Row ${spreadsheetRow}: option_d is empty`);
+  } else if (option_d.length > MAX_OPTION_TEXT_LENGTH) {
+    rowErrors.push(
+      `Row ${spreadsheetRow}: option_d cannot exceed ${MAX_OPTION_TEXT_LENGTH} characters`
+    );
   }
 
   const nonEmptyOptions = [option_a, option_b, option_c, option_d]
@@ -121,6 +149,12 @@ export function rebuildBulkParseResult(
 
   if (rows.length === 0) {
     allErrors.push("No question rows remaining.");
+  }
+
+  if (rows.length > MAX_BULK_QUESTION_ROWS) {
+    allErrors.push(
+      `Too many rows (${rows.length}). Maximum allowed per upload is ${MAX_BULK_QUESTION_ROWS}.`
+    );
   }
 
   return {

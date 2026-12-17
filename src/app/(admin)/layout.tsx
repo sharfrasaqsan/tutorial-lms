@@ -1,21 +1,25 @@
 import { Suspense, type ReactNode } from "react";
 import { RoleShell } from "@/components/layout/RoleShell";
-import { ADMIN_NAV_ITEMS } from "@/components/layout/nav-items";
+import {
+  ADMIN_NAV_ITEMS,
+  ASSISTANT_NAV_ITEMS,
+} from "@/components/layout/nav-items";
 import { Spinner } from "@/components/ui";
-import { requireAdmin } from "@/lib/auth/session";
+import { requireStaff } from "@/lib/auth/session";
 
 async function AuthenticatedAdminShell({
   children,
 }: {
   children: ReactNode;
 }) {
-  const profile = await requireAdmin();
+  const profile = await requireStaff();
+  const isAssistant = profile.role === "assistant";
 
   return (
     <RoleShell
-      items={ADMIN_NAV_ITEMS}
+      items={isAssistant ? ASSISTANT_NAV_ITEMS : ADMIN_NAV_ITEMS}
       fullName={profile.full_name}
-      subtitle="Administrator"
+      subtitle={isAssistant ? "Teacher Assistant" : "Administrator"}
       navLabel="Admin navigation"
       maxPrimaryMobileTabs={4}
       containerClassName="max-w-6xl"

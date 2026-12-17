@@ -1,31 +1,34 @@
 "use client";
 
-import { useState } from "react";
-import { Card, paginateItems, Pagination } from "@/components/ui";
+import { Card, Pagination } from "@/components/ui";
 import {
   ExamListRowCard,
   type AdminExamListItem,
 } from "./ExamListRowCard";
 
-const ADMIN_EXAMS_PAGE_SIZE = 10;
-
-export function AdminExamsListView({ exams }: { exams: AdminExamListItem[] }) {
-  const [page, setPage] = useState(1);
-  const pagedExams = paginateItems(exams, page, ADMIN_EXAMS_PAGE_SIZE);
-
+export function AdminExamsListView({
+  exams,
+  totalExams,
+  currentPage,
+  pageSize,
+}: {
+  exams: AdminExamListItem[];
+  totalExams: number;
+  currentPage: number;
+  pageSize: number;
+}) {
   return (
     <div className="flex flex-col gap-3">
-      {pagedExams.map((exam) => (
+      {exams.map((exam) => (
         <ExamListRowCard key={exam.id} exam={exam} />
       ))}
 
-      {exams.length > ADMIN_EXAMS_PAGE_SIZE ? (
+      {totalExams > pageSize ? (
         <Card className="overflow-hidden p-0">
           <Pagination
-            currentPage={page}
-            totalItems={exams.length}
-            pageSize={ADMIN_EXAMS_PAGE_SIZE}
-            onPageChange={setPage}
+            currentPage={currentPage}
+            totalItems={totalExams}
+            pageSize={pageSize}
             itemLabel="exams"
           />
         </Card>

@@ -1,50 +1,25 @@
 "use server";
 
 import { redirect } from "next/navigation";
+import { logError } from "@/lib/log";
 import { createClient } from "@/lib/supabase/server";
 import { resolveLoginEmail } from "./identifier";
 import {
   checkLoginRateLimit,
-  clearLoginFailures,
-  recordLoginFailure,
+  recordLoginResult,
+  verifyTurnstileToken,
 } from "./rate-limit";
+import { resolveSafeNextPath } from "./safe-redirect";
 import type { Profile } from "./session";
 
 export interface SignInActionState {
   error: string | null;
+  requiresChallenge?: boolean;
 }
 
 const GENERIC_CREDENTIALS_ERROR = "Incorrect Student ID or password.";
-
-function resolveSafeNextPath(
-  rawNext: FormDataEntryValue | null,
-  role: Profile["role"]
-): string {
-  const fallback = role === "admin" ? "/admin" : "/home";
-  if (typeof rawNext !== "string") return fallback;
-
-  const trimmed = rawNext.trim();
-  if (
-    !trimmed ||
-    !trimmed.startsWith("/") ||
-    trimmed.startsWith("//") ||
-    trimmed.includes("\\") ||
-    trimmed.includes("://")
-  ) {
-    return fallback;
-  }
-
-  const isAdminPath = trimmed === "/admin" || trimmed.startsWith("/admin/");
-  if (role === "admin") {
-    return isAdminPath ? trimmed : fallback;
-  }
-
-  if (trimmed === "/" || trimmed.startsWith("/login") || isAdminPath) {
-    return fallback;
-  }
-
-  return trimmed;
-}
+const AUTH_UNAVAILABLE_ERROR =
+  "Sign-in is temporarily unavailable. Try again shortly.";
 
 export async function signInAction(
   _prevState: SignInActionState,
@@ -67,11 +42,23 @@ export async function signInAction(
 
   const email = resolveLoginEmail(identifier);
 
-  const rateLimit = checkLoginRateLimit(email);
+  const rateLimit = await checkLoginRateLimit(email);
   if (!rateLimit.allowed) {
     return {
       error: `Too many failed sign-in attempts. Try again in ${rateLimit.retryAfterMinutes} ${rateLimit.retryAfterMinutes === 1 ? "minute" : "minutes"}.`,
     };
+  }
+
+  if (rateLimit.requiresChallenge) {
+    const rawToken = formData.get("cf-turnstile-response");
+    const token = typeof rawToken === "string" ? rawToken : "";
+    const verified = await verifyTurnstileToken(token);
+    if (!verified) {
+      return {
+        error: "Please complete the verification check and try again.",
+        requiresChallenge: true,
+      };
+    }
   }
 
   const supabase = await createClient();
@@ -83,19 +70,33 @@ export async function signInAction(
     });
 
   if (authError || !authData.user) {
-    recordLoginFailure(email);
-    return { error: GENERIC_CREDENTIALS_ERROR };
+    const status = authError?.status;
+    if (status === 429 || (typeof status === "number" && status >= 500)) {
+      await logError("auth.signIn.unavailable", authError, { status });
+      return { error: AUTH_UNAVAILABLE_ERROR };
+    }
+
+    await recordLoginResult(email, false);
+    return {
+      error: GENERIC_CREDENTIALS_ERROR,
+      requiresChallenge: rateLimit.requiresChallenge,
+    };
   }
 
-  clearLoginFailures(email);
+  await recordLoginResult(email, true);
 
   const { data: profile, error: profileError } = await supabase
     .from("profiles")
-    .select("id, role, full_name, student_code, is_active, created_at")
+    .select("id, role, full_name, student_code, is_active, must_change_password, created_at")
     .eq("id", authData.user.id)
     .maybeSingle<Profile>();
 
   if (profileError || !profile) {
+    if (profileError) {
+      await logError("auth.signIn.profile", profileError, {
+        userId: authData.user.id,
+      });
+    }
     await supabase.auth.signOut();
     return { error: GENERIC_CREDENTIALS_ERROR };
   }
@@ -105,6 +106,10 @@ export async function signInAction(
     return {
       error: "Your account is inactive. Please contact your teacher.",
     };
+  }
+
+  if (profile.role === "student" && profile.must_change_password) {
+    redirect("/account?forced=1");
   }
 
   redirect(resolveSafeNextPath(formData.get("next"), profile.role));

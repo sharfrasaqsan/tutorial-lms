@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { Card } from "@/components/ui";
+import type { KeyCorrectionHistoryItem } from "@/lib/admin/exams-queries";
 import { cn } from "@/lib/utils/cn";
 import { BulkQuestionUploadCard } from "./BulkQuestionUploadCard";
 import {
@@ -12,6 +13,7 @@ import {
   ExamQuestionsSection,
   type AdminExamQuestionItem,
 } from "./ExamQuestionsSection";
+import { KeyCorrectionsPanel } from "./KeyCorrectionsPanel";
 
 export type ExamDetailTab = "overview" | "questions" | "upload";
 
@@ -19,13 +21,17 @@ export function ExamDetailTabs({
   initialTab,
   overviewProps,
   questions,
+  submittedAttemptCount,
+  keyCorrections,
 }: {
   initialTab: ExamDetailTab;
   overviewProps: ExamOverviewAndScheduleProps;
   questions: AdminExamQuestionItem[];
+  submittedAttemptCount: number;
+  keyCorrections: KeyCorrectionHistoryItem[];
 }) {
   const [activeTab, setActiveTab] = useState<ExamDetailTab>(initialTab);
-  const { examId, lockState } = overviewProps;
+  const { examId, attemptCount, lockState } = overviewProps;
 
   function handleTabChange(nextTab: ExamDetailTab) {
     setActiveTab(nextTab);
@@ -106,7 +112,15 @@ export function ExamDetailTabs({
       ) : null}
 
       {activeTab === "questions" ? (
-        <div role="tabpanel" aria-label="Questions">
+        <div role="tabpanel" aria-label="Questions" className="flex flex-col gap-5">
+          {attemptCount > 0 ? (
+            <KeyCorrectionsPanel
+              examId={examId}
+              questions={questions}
+              submittedAttemptCount={submittedAttemptCount}
+              history={keyCorrections}
+            />
+          ) : null}
           <ExamQuestionsSection
             examId={examId}
             questions={questions}

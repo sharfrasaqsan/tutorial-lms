@@ -2,8 +2,9 @@ import { Suspense } from "react";
 import type { Metadata } from "next";
 import { ListSkeleton, PageHeader } from "@/components/ui";
 import { fetchAdminExamsListData } from "@/lib/admin/exams-queries";
-import { requireAdmin } from "@/lib/auth/session";
+import { requireStaff } from "@/lib/auth/session";
 import { COLLEGE_NAME } from "@/lib/constants";
+import { parsePaginationParams } from "@/lib/utils/pagination";
 import { AdminExamsTabs, type AdminExamsTab } from "./AdminExamsTabs";
 
 export const metadata: Metadata = {
@@ -13,18 +14,25 @@ export const metadata: Metadata = {
 async function AdminExamsContent({
   searchParams,
 }: {
-  searchParams: Promise<{ tab?: string }>;
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
-  await requireAdmin();
-  const [{ tab }, { classes, exams, defaultOpensLocal, defaultClosesLocal }] =
-    await Promise.all([searchParams, fetchAdminExamsListData()]);
-  const initialTab: AdminExamsTab = tab === "create" ? "create" : "list";
+  await requireStaff();
+  const resolved = await searchParams;
+  const rawTab = Array.isArray(resolved.tab) ? resolved.tab[0] : resolved.tab;
+  const initialTab: AdminExamsTab = rawTab === "create" ? "create" : "list";
+  const { page, pageSize, from, to } = parsePaginationParams(resolved, 25);
+
+  const { classes, exams, totalExams, defaultOpensLocal, defaultClosesLocal } =
+    await fetchAdminExamsListData({ from, to });
 
   return (
     <AdminExamsTabs
       initialTab={initialTab}
       classes={classes}
       exams={exams}
+      totalExams={totalExams}
+      currentPage={page}
+      pageSize={pageSize}
       defaultOpensLocal={defaultOpensLocal}
       defaultClosesLocal={defaultClosesLocal}
     />
@@ -34,7 +42,7 @@ async function AdminExamsContent({
 export default function AdminExamsPage({
   searchParams,
 }: {
-  searchParams: Promise<{ tab?: string }>;
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
   return (
     <>

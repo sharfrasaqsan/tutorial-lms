@@ -2,21 +2,24 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Button, Card, Spinner } from "@/components/ui";
+import { Button, Card, RichMathText, Spinner } from "@/components/ui";
+import { submitAttempt } from "@/lib/exams/client-rpc";
 import {
   buildShuffledOptions,
   type ShuffledDisplayOption,
 } from "@/lib/exams/option-shuffle";
 import type { McqOption } from "@/lib/exams/status";
-import {
-  recordAttemptViolationAction,
-  saveExamAnswerAction,
-  submitExamAttemptAction,
-} from "@/lib/student/exams-actions";
 import type { LiveExamQuestionPayload } from "@/lib/student/exams-queries";
 import { cn } from "@/lib/utils/cn";
+import {
+  AUTO_SUBMIT_RETRY_INTERVAL_MS,
+  shouldContinueAutoSubmitRetry,
+} from "./autosave-queue-helpers";
 import { LeaveExamDialog, SubmitExamDialog } from "./ExamDialogs";
 import { QuestionNavigatorGrid } from "./QuestionNavigatorGrid";
+import { useAutosaveQueue } from "./useAutosaveQueue";
+import { useExamLockdown } from "./useExamLockdown";
+import { useServerClock } from "./useServerClock";
 
 export interface ExamRunnerProps {
   attemptId: string;
@@ -27,12 +30,6 @@ export interface ExamRunnerProps {
   serverNowMs: number;
   initialViolationCount: number;
   questions: LiveExamQuestionPayload[];
-}
-
-interface PendingSaveEntry {
-  option: McqOption;
-  seq: number;
-  failedAttempts: number;
 }
 
 function formatCountdown(totalSeconds: number): string {
@@ -61,10 +58,6 @@ export function ExamRunner({
   questions,
 }: ExamRunnerProps) {
   const router = useRouter();
-  const deadlineMs = useMemo(
-    () => new Date(deadlineAtIso).getTime(),
-    [deadlineAtIso]
-  );
 
   const preparedQuestions = useMemo(
     () =>
@@ -75,6 +68,10 @@ export function ExamRunner({
           option_b: q.option_b,
           option_c: q.option_c,
           option_d: q.option_d,
+          option_a_image_url: q.option_a_image_url,
+          option_b_image_url: q.option_b_image_url,
+          option_c_image_url: q.option_c_image_url,
+          option_d_image_url: q.option_d_image_url,
         }),
       })),
     [questions, shuffleSeed]
@@ -85,7 +82,6 @@ export function ExamRunner({
     [preparedQuestions]
   );
 
-  // Resume on first unanswered question (or Q1 if none/all answered)
   const [currentIndex, setCurrentIndex] = useState<number>(() => {
     const firstUnanswered = questions.findIndex(
       (q) => q.selected_option === null
@@ -105,319 +101,215 @@ export function ExamRunner({
     return initial;
   });
 
-  const [remainingSeconds, setRemainingSeconds] = useState<number>(() =>
-    Math.max(0, Math.ceil((deadlineMs - serverNowMs) / 1000))
-  );
-
-  const [unsavedCount, setUnsavedCount] = useState(0);
-  const [hasRetryWarning, setHasRetryWarning] = useState(false);
   const [showSubmitDialog, setShowSubmitDialog] = useState(false);
   const [showLeaveDialog, setShowLeaveDialog] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isAutoSubmitting, setIsAutoSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
-  const [timerAnnouncement, setTimerAnnouncement] = useState("");
-  const [violationCount, setViolationCount] = useState(initialViolationCount);
-  const [lockdownWarning, setLockdownWarning] = useState<string | null>(null);
-  const [isFullscreenBlocked, setIsFullscreenBlocked] = useState(false);
-  const [isPrivacyCurtainActive, setIsPrivacyCurtainActive] = useState(false);
+  const [autoSubmitOfflineMessage, setAutoSubmitOfflineMessage] = useState<
+    string | null
+  >(null);
+  const [autoSubmitRetrying, setAutoSubmitRetrying] = useState(false);
 
-  const seqCounterRef = useRef(0);
-  const pendingMapRef = useRef<Map<string, PendingSaveEntry>>(new Map());
-  const inFlightSetRef = useRef<Set<string>>(new Set());
-  const retryTimersRef = useRef<Map<string, number>>(new Map());
-  const finalizedRef = useRef(false);
-  const autoSubmitTriggeredRef = useRef(false);
-  const announcedFiveMinRef = useRef(remainingSeconds <= 300);
-  const announcedOneMinRef = useRef(remainingSeconds <= 60);
-  const wasInFullscreenRef = useRef(false);
-  const lastViolationAtRef = useRef(0);
-
-  const syncQueueState = useCallback(() => {
-    const entries = Array.from(pendingMapRef.current.values());
-    setUnsavedCount(entries.length);
-    setHasRetryWarning(entries.some((item) => item.failedAttempts > 0));
-  }, []);
-
-  const flushQuestion = useCallback(
-    async function runFlush(questionId: string): Promise<void> {
-      if (finalizedRef.current) return;
-      if (inFlightSetRef.current.has(questionId)) return;
-
-      const entry = pendingMapRef.current.get(questionId);
-      if (!entry) return;
-
-      const existingTimer = retryTimersRef.current.get(questionId);
-      if (existingTimer !== undefined) {
-        window.clearTimeout(existingTimer);
-        retryTimersRef.current.delete(questionId);
-      }
-
-      inFlightSetRef.current.add(questionId);
-      const sentSeq = entry.seq;
-      const sentOption = entry.option;
-
-      try {
-        const result = await saveExamAnswerAction(
-          attemptId,
-          questionId,
-          sentOption
-        );
-
-        inFlightSetRef.current.delete(questionId);
-
-        if (finalizedRef.current) return;
-
-        if (result.ok) {
-          const latest = pendingMapRef.current.get(questionId);
-          if (latest && latest.seq === sentSeq) {
-            pendingMapRef.current.delete(questionId);
-            syncQueueState();
-          } else if (latest && latest.seq > sentSeq) {
-            syncQueueState();
-            void runFlush(questionId);
-          }
-          return;
-        }
-
-        if (result.expiredOrSubmitted) {
-          finalizedRef.current = true;
-          pendingMapRef.current.clear();
-          syncQueueState();
-          await submitExamAttemptAction(attemptId);
-          router.replace(`/exams/${attemptId}/result`);
-          return;
-        }
-
-        // Transient or network failure: keep answer in memory and retry with backoff
-        const current = pendingMapRef.current.get(questionId);
-        if (current) {
-          const nextFailures = current.failedAttempts + 1;
-          pendingMapRef.current.set(questionId, {
-            ...current,
-            failedAttempts: nextFailures,
-          });
-          syncQueueState();
-
-          const backoffMs = Math.min(8000, 1000 * 2 ** (nextFailures - 1));
-          const timerId = window.setTimeout(() => {
-            retryTimersRef.current.delete(questionId);
-            void runFlush(questionId);
-          }, backoffMs);
-          retryTimersRef.current.set(questionId, timerId);
-        }
-      } catch {
-        inFlightSetRef.current.delete(questionId);
-
-        if (finalizedRef.current) return;
-
-        const current = pendingMapRef.current.get(questionId);
-        if (current) {
-          const nextFailures = current.failedAttempts + 1;
-          pendingMapRef.current.set(questionId, {
-            ...current,
-            failedAttempts: nextFailures,
-          });
-          syncQueueState();
-
-          const backoffMs = Math.min(8000, 1000 * 2 ** (nextFailures - 1));
-          const timerId = window.setTimeout(() => {
-            retryTimersRef.current.delete(questionId);
-            void runFlush(questionId);
-          }, backoffMs);
-          retryTimersRef.current.set(questionId, timerId);
-        }
-      }
-    },
-    [attemptId, router, syncQueueState]
+  const isFinalizedRef = useRef(false);
+  const autoSubmitRetryTimerRef = useRef<number | null>(null);
+  const autoSubmitStartedAtRef = useRef<number | null>(null);
+  const submitInFlightRef = useRef(false);
+  const performFinalSubmitRef = useRef<(isAuto: boolean) => Promise<void>>(
+    async () => {}
   );
 
-  const flushAllPending = useCallback(() => {
-    for (const timerId of retryTimersRef.current.values()) {
-      window.clearTimeout(timerId);
-    }
-    retryTimersRef.current.clear();
+  const handleRestorePending = useCallback(
+    (restored: Record<string, McqOption>) => {
+      setSelectedByQuestion((prev) => ({
+        ...prev,
+        ...restored,
+      }));
+    },
+    []
+  );
 
-    for (const questionId of pendingMapRef.current.keys()) {
-      void flushQuestion(questionId);
+  const {
+    unsavedCount,
+    hasRetryWarning,
+    sessionBlockedMessage,
+    enqueueAnswer,
+    flushAllPending,
+    hasPendingSaves,
+    markFinalizedAndClear,
+  } = useAutosaveQueue({
+    attemptId,
+    onAttemptClosed: () => {
+      void performFinalSubmitRef.current(true);
+    },
+    onRestorePending: handleRestorePending,
+  });
+
+  const {
+    violationCount,
+    lockdownWarning,
+    isFullscreenBlocked,
+    isPrivacyCurtainActive,
+    setIsPrivacyCurtainActive,
+    enterFullscreen,
+    exitFullscreenIfActive,
+  } = useExamLockdown({
+    attemptId,
+    initialViolationCount,
+    isFinalizedRef,
+  });
+
+  const clearAutoSubmitRetryTimer = useCallback(() => {
+    if (autoSubmitRetryTimerRef.current !== null) {
+      window.clearTimeout(autoSubmitRetryTimerRef.current);
+      autoSubmitRetryTimerRef.current = null;
     }
-  }, [flushQuestion]);
+  }, []);
 
   const performFinalSubmit = useCallback(
     async (isAuto: boolean) => {
-      if (finalizedRef.current) return;
+      if (isFinalizedRef.current || submitInFlightRef.current) return;
+
+      submitInFlightRef.current = true;
+      clearAutoSubmitRetryTimer();
 
       if (isAuto) {
         setIsAutoSubmitting(true);
+        setAutoSubmitRetrying(true);
+        if (autoSubmitStartedAtRef.current === null) {
+          autoSubmitStartedAtRef.current = Date.now();
+        }
       } else {
         setIsSubmitting(true);
       }
       setSubmitError(null);
 
-      // Best-effort flush of any unsaved answers in memory (up to 3.5s) before grading
-      if (pendingMapRef.current.size > 0) {
-        flushAllPending();
-        const waitStart = performance.now();
-        while (
-          pendingMapRef.current.size > 0 &&
-          performance.now() - waitStart < 3500
-        ) {
-          await new Promise((resolve) => window.setTimeout(resolve, 150));
+      try {
+        // Best-effort flush of any unsaved answers (up to 3.5s) before grading
+        if (hasPendingSaves()) {
+          flushAllPending();
+          const waitStart = performance.now();
+          while (
+            hasPendingSaves() &&
+            performance.now() - waitStart < 3500
+          ) {
+            await new Promise((resolve) => window.setTimeout(resolve, 150));
+          }
+        }
+
+        const result = await submitAttempt(attemptId);
+        const alreadyClosed =
+          !result.ok &&
+          (result.code === "ATTEMPT_SUBMITTED" ||
+            result.code === "ATTEMPT_EXPIRED");
+
+        if (result.ok || alreadyClosed) {
+          isFinalizedRef.current = true;
+          clearAutoSubmitRetryTimer();
+          markFinalizedAndClear();
+          exitFullscreenIfActive();
+          router.replace(`/exams/${attemptId}/result`);
+          return;
+        }
+
+        const offlineMsg =
+          "You are offline — your answers are saved. We will submit as soon as you reconnect";
+
+        if (!isAuto) {
+          setSubmitError(
+            typeof navigator !== "undefined" && !navigator.onLine
+              ? offlineMsg
+              : result.message || "Unable to submit right now. Please try again."
+          );
+          return;
+        }
+
+        setAutoSubmitOfflineMessage(offlineMsg);
+        const elapsed =
+          Date.now() - (autoSubmitStartedAtRef.current ?? Date.now());
+        if (shouldContinueAutoSubmitRetry(elapsed)) {
+          autoSubmitRetryTimerRef.current = window.setTimeout(() => {
+            autoSubmitRetryTimerRef.current = null;
+            void performFinalSubmitRef.current(true);
+          }, AUTO_SUBMIT_RETRY_INTERVAL_MS);
+        } else {
+          setAutoSubmitRetrying(false);
+        }
+      } catch {
+        const offlineMsg =
+          "You are offline — your answers are saved. We will submit as soon as you reconnect";
+        if (!isAuto) {
+          setSubmitError(offlineMsg);
+        } else {
+          setAutoSubmitOfflineMessage(offlineMsg);
+          const elapsed =
+            Date.now() - (autoSubmitStartedAtRef.current ?? Date.now());
+          if (shouldContinueAutoSubmitRetry(elapsed)) {
+            autoSubmitRetryTimerRef.current = window.setTimeout(() => {
+              autoSubmitRetryTimerRef.current = null;
+              void performFinalSubmitRef.current(true);
+            }, AUTO_SUBMIT_RETRY_INTERVAL_MS);
+          } else {
+            setAutoSubmitRetrying(false);
+          }
+        }
+      } finally {
+        submitInFlightRef.current = false;
+        if (!isAuto) {
+          setIsSubmitting(false);
         }
       }
-
-      const result = await submitExamAttemptAction(attemptId);
-      if (!result.ok && !isAuto) {
-        setSubmitError(
-          result.error ?? "Unable to submit right now. Please try again."
-        );
-        setIsSubmitting(false);
-        return;
-      }
-
-      finalizedRef.current = true;
-      for (const timerId of retryTimersRef.current.values()) {
-        window.clearTimeout(timerId);
-      }
-      retryTimersRef.current.clear();
-      pendingMapRef.current.clear();
-      delete document.documentElement.dataset.examActive;
-      if (document.fullscreenElement) {
-        void document.exitFullscreen().catch(() => {});
-      }
-
-      router.replace(`/exams/${attemptId}/result`);
     },
-    [attemptId, flushAllPending, router]
+    [
+      attemptId,
+      clearAutoSubmitRetryTimer,
+      exitFullscreenIfActive,
+      flushAllPending,
+      hasPendingSaves,
+      markFinalizedAndClear,
+      router,
+    ]
   );
 
-  const triggerViolation = useCallback(
-    (reason: string, warningText: string) => {
-      if (finalizedRef.current) return;
-      const now = Date.now();
-      if (now - lastViolationAtRef.current < 1500) return;
-      lastViolationAtRef.current = now;
-
-      setLockdownWarning(warningText);
-      setViolationCount((prev) => prev + 1);
-      void recordAttemptViolationAction(attemptId, reason).then((res) => {
-        if (res.ok && typeof res.violationCount === "number") {
-          setViolationCount(res.violationCount);
-        }
-      });
-    },
-    [attemptId]
-  );
-
-  const enterFullscreen = useCallback(async () => {
-    const el = document.documentElement as HTMLElement & {
-      webkitRequestFullscreen?: () => Promise<void> | void;
-    };
-    try {
-      if (typeof el.requestFullscreen === "function") {
-        await el.requestFullscreen();
-      } else if (typeof el.webkitRequestFullscreen === "function") {
-        await el.webkitRequestFullscreen();
-      }
-      wasInFullscreenRef.current = true;
-      setIsFullscreenBlocked(false);
-      setIsPrivacyCurtainActive(false);
-    } catch {
-      // Browser blocked or unsupported (e.g. iOS Safari)
-    }
-  }, []);
-
-  // Server-vs-device clock offset timer (immune to wrong device clock & backward tampering)
   useEffect(() => {
-    const mountDeviceWallMs = Date.now();
-    const mountPerfMs = performance.now();
-    const clockOffsetMs = serverNowMs - mountDeviceWallMs;
+    performFinalSubmitRef.current = performFinalSubmit;
+  }, [performFinalSubmit]);
 
-    function tick() {
-      const wallAdjustedServerMs = Date.now() + clockOffsetMs;
-      const monotonicServerMs =
-        serverNowMs + (performance.now() - mountPerfMs);
-      const estimatedServerNowMs = Math.max(
-        wallAdjustedServerMs,
-        monotonicServerMs
-      );
-
-      const nextSeconds = Math.max(
-        0,
-        Math.ceil((deadlineMs - estimatedServerNowMs) / 1000)
-      );
-      setRemainingSeconds(nextSeconds);
-
-      if (nextSeconds <= 300 && nextSeconds > 60 && !announcedFiveMinRef.current) {
-        announcedFiveMinRef.current = true;
-        setTimerAnnouncement("5 minutes remaining in the exam.");
-      }
-
-      if (nextSeconds <= 60 && nextSeconds > 0 && !announcedOneMinRef.current) {
-        announcedOneMinRef.current = true;
-        setTimerAnnouncement("1 minute remaining in the exam.");
-      }
-
-      if (nextSeconds <= 0 && !autoSubmitTriggeredRef.current) {
-        autoSubmitTriggeredRef.current = true;
-        void performFinalSubmit(true);
-      }
-    }
-
-    tick();
-    const intervalId = window.setInterval(tick, 250);
-    window.addEventListener("focus", tick);
-    document.addEventListener("visibilitychange", tick);
-
-    return () => {
-      window.clearInterval(intervalId);
-      window.removeEventListener("focus", tick);
-      document.removeEventListener("visibilitychange", tick);
-    };
-  }, [deadlineMs, performFinalSubmit, serverNowMs]);
-
-  // Flush unsaved answers automatically when network connectivity returns
+  // Retry submit immediately when browser comes back online
   useEffect(() => {
     function handleOnline() {
-      flushAllPending();
+      if (isFinalizedRef.current) return;
+      if (isAutoSubmitting || submitError) {
+        const isAuto = isAutoSubmitting;
+        void performFinalSubmitRef.current(isAuto);
+      }
     }
 
     window.addEventListener("online", handleOnline);
-    return () => window.removeEventListener("online", handleOnline);
-  }, [flushAllPending]);
-
-  // Clean up any scheduled retry timers on unmount
-  useEffect(() => {
-    const timersMap = retryTimersRef.current;
     return () => {
-      for (const timerId of timersMap.values()) {
-        window.clearTimeout(timerId);
-      }
-      timersMap.clear();
+      window.removeEventListener("online", handleOnline);
+      clearAutoSubmitRetryTimer();
     };
-  }, []);
+  }, [clearAutoSubmitRetryTimer, isAutoSubmitting, submitError]);
 
-  // Warn before closing tab/window while unsaved answers exist
-  useEffect(() => {
-    if (unsavedCount === 0 || finalizedRef.current) return;
-
-    function handleBeforeUnload(event: BeforeUnloadEvent) {
-      if (pendingMapRef.current.size > 0 && !finalizedRef.current) {
-        event.preventDefault();
-        event.returnValue = "";
-      }
-    }
-
-    window.addEventListener("beforeunload", handleBeforeUnload);
-    return () => window.removeEventListener("beforeunload", handleBeforeUnload);
-  }, [unsavedCount]);
+  const { remainingSeconds, timerAnnouncement } = useServerClock({
+    deadlineAtIso,
+    initialServerNowMs: serverNowMs,
+    onExpire: () => {
+      void performFinalSubmitRef.current(true);
+    },
+  });
 
   // Intercept browser Back button so student never silently leaves the exam
   useEffect(() => {
-    window.history.pushState({ examActiveGuard: true }, "", window.location.href);
+    window.history.pushState(
+      { examActiveGuard: true },
+      "",
+      window.location.href
+    );
 
     function handlePopState() {
-      if (finalizedRef.current) return;
+      if (isFinalizedRef.current) return;
       window.history.pushState(
         { examActiveGuard: true },
         "",
@@ -430,172 +322,18 @@ export function ExamRunner({
     return () => window.removeEventListener("popstate", handlePopState);
   }, []);
 
-  // Strict exam lockdown: fullscreen, privacy curtain on blur/tab-switch,
-  // anti-copy/paste/right-click, anti-print, and screenshot/devtools shortcut block.
-  useEffect(() => {
-    const root = document.documentElement;
-    root.dataset.examActive = "true";
-
-    const docWithWebkit = document as Document & {
-      webkitFullscreenElement?: Element | null;
-    };
-    const elemWithWebkit = root as HTMLElement & {
-      webkitRequestFullscreen?: () => Promise<void> | void;
-    };
-    const supportsFullscreen =
-      typeof elemWithWebkit.requestFullscreen === "function" ||
-      typeof elemWithWebkit.webkitRequestFullscreen === "function";
-
-    const getFullscreenElement = () =>
-      document.fullscreenElement ?? docWithWebkit.webkitFullscreenElement ?? null;
-
-    if (supportsFullscreen) {
-      if (getFullscreenElement()) {
-        wasInFullscreenRef.current = true;
-      } else {
-        setIsFullscreenBlocked(true);
-      }
-    }
-
-    function handleFullscreenChange() {
-      if (finalizedRef.current || !supportsFullscreen) return;
-      const inFs = Boolean(getFullscreenElement());
-      if (inFs) {
-        wasInFullscreenRef.current = true;
-        setIsFullscreenBlocked(false);
-        return;
-      }
-
-      if (wasInFullscreenRef.current) {
-        setIsFullscreenBlocked(true);
-        triggerViolation(
-          "fullscreen_exit",
-          "Warning: Exiting fullscreen is not allowed and has been recorded."
-        );
-      }
-    }
-
-    function handleVisibilityChange() {
-      if (finalizedRef.current) return;
-      if (document.hidden) {
-        setIsPrivacyCurtainActive(true);
-        triggerViolation(
-          "tab_switch",
-          "Warning: Switching tabs or apps during an exam is recorded."
-        );
-      }
-    }
-
-    function handleWindowBlur() {
-      if (finalizedRef.current) return;
-      setIsPrivacyCurtainActive(true);
-      triggerViolation(
-        "window_blur",
-        "Warning: Leaving the exam window or taking a screenshot is recorded."
-      );
-    }
-
-    function handleWindowFocus() {
-      if (!document.hidden) {
-        setIsPrivacyCurtainActive(false);
-      }
-    }
-
-    function preventClipboardOrMenu(event: Event) {
-      event.preventDefault();
-    }
-
-    function handleLockdownKeys(event: KeyboardEvent) {
-      const key = event.key.toLowerCase();
-      const hasMod = event.ctrlKey || event.metaKey;
-
-      const isScreenshotKey =
-        event.key === "PrintScreen" ||
-        (event.metaKey && event.shiftKey && (key === "s" || key === "3" || key === "4" || key === "5"));
-
-      if (isScreenshotKey) {
-        event.preventDefault();
-        setIsPrivacyCurtainActive(true);
-        try {
-          void navigator.clipboard?.writeText?.("");
-        } catch {
-          // Ignore clipboard permission errors
-        }
-        triggerViolation(
-          "screenshot_key",
-          "Warning: Screenshot shortcuts are blocked and have been recorded."
-        );
-        return;
-      }
-
-      const isDevToolsShortcut =
-        event.key === "F12" ||
-        (hasMod && event.shiftKey && (key === "i" || key === "j" || key === "c"));
-
-      const isBlockedClipboardOrPrint =
-        hasMod &&
-        (key === "c" ||
-          key === "x" ||
-          key === "v" ||
-          key === "p" ||
-          key === "s" ||
-          key === "u" ||
-          key === "a");
-
-      if (isDevToolsShortcut || isBlockedClipboardOrPrint) {
-        event.preventDefault();
-        event.stopPropagation();
-        if (isDevToolsShortcut) {
-          triggerViolation(
-            "devtools_shortcut",
-            "Warning: Developer tools shortcuts are blocked during exams."
-          );
-        }
-      }
-    }
-
-    document.addEventListener("fullscreenchange", handleFullscreenChange);
-    document.addEventListener("webkitfullscreenchange", handleFullscreenChange);
-    document.addEventListener("visibilitychange", handleVisibilityChange);
-    window.addEventListener("blur", handleWindowBlur);
-    window.addEventListener("focus", handleWindowFocus);
-    document.addEventListener("copy", preventClipboardOrMenu);
-    document.addEventListener("cut", preventClipboardOrMenu);
-    document.addEventListener("paste", preventClipboardOrMenu);
-    document.addEventListener("contextmenu", preventClipboardOrMenu);
-    document.addEventListener("dragstart", preventClipboardOrMenu);
-    window.addEventListener("keydown", handleLockdownKeys, { capture: true });
-    window.addEventListener("keyup", handleLockdownKeys, { capture: true });
-
-    return () => {
-      delete root.dataset.examActive;
-      document.removeEventListener("fullscreenchange", handleFullscreenChange);
-      document.removeEventListener(
-        "webkitfullscreenchange",
-        handleFullscreenChange
-      );
-      document.removeEventListener("visibilitychange", handleVisibilityChange);
-      window.removeEventListener("blur", handleWindowBlur);
-      window.removeEventListener("focus", handleWindowFocus);
-      document.removeEventListener("copy", preventClipboardOrMenu);
-      document.removeEventListener("cut", preventClipboardOrMenu);
-      document.removeEventListener("paste", preventClipboardOrMenu);
-      document.removeEventListener("contextmenu", preventClipboardOrMenu);
-      document.removeEventListener("dragstart", preventClipboardOrMenu);
-      window.removeEventListener("keydown", handleLockdownKeys, {
-        capture: true,
-      });
-      window.removeEventListener("keyup", handleLockdownKeys, {
-        capture: true,
-      });
-    };
-  }, [triggerViolation]);
-
   function handleSelectOption(
     questionId: string,
     displayedOption: ShuffledDisplayOption
   ) {
-    if (finalizedRef.current || isAutoSubmitting || isSubmitting) return;
+    if (
+      isFinalizedRef.current ||
+      isAutoSubmitting ||
+      isSubmitting ||
+      Boolean(sessionBlockedMessage)
+    ) {
+      return;
+    }
 
     // ALWAYS save originalKey ('A'..'D' in DB), NEVER displayLetter
     const canonicalOriginalLetter = displayedOption.originalKey;
@@ -605,15 +343,7 @@ export function ExamRunner({
       [questionId]: canonicalOriginalLetter,
     }));
 
-    seqCounterRef.current += 1;
-    pendingMapRef.current.set(questionId, {
-      option: canonicalOriginalLetter,
-      seq: seqCounterRef.current,
-      failedAttempts: 0,
-    });
-    syncQueueState();
-
-    void flushQuestion(questionId);
+    enqueueAnswer(questionId, canonicalOriginalLetter);
   }
 
   const handleSelectOptionRef = useRef(handleSelectOption);
@@ -624,7 +354,12 @@ export function ExamRunner({
   // Optional keyboard-only shortcuts: 1-4 for options A-D, ArrowLeft/ArrowRight for navigation
   useEffect(() => {
     function handleKeyDown(event: KeyboardEvent) {
-      if (showSubmitDialog || showLeaveDialog || isAutoSubmitting || isSubmitting) {
+      if (
+        showSubmitDialog ||
+        showLeaveDialog ||
+        isAutoSubmitting ||
+        isSubmitting
+      ) {
         return;
       }
       if (event.metaKey || event.ctrlKey || event.altKey) return;
@@ -760,6 +495,18 @@ export function ExamRunner({
           />
         </div>
 
+        {/* Session blocked banner (e.g., student deactivated mid-exam) */}
+        {sessionBlockedMessage ? (
+          <div
+            role="alert"
+            className="border-t border-accent bg-accent px-4 py-2 text-white"
+          >
+            <div className="mx-auto flex max-w-6xl items-center justify-between gap-2 text-xs sm:text-sm">
+              <span className="font-semibold">{sessionBlockedMessage}</span>
+            </div>
+          </div>
+        ) : null}
+
         {/* Visible lockdown / violation warning */}
         {lockdownWarning || violationCount > 0 ? (
           <div
@@ -779,7 +526,7 @@ export function ExamRunner({
         ) : null}
 
         {/* Visible retry warning whenever a save failed */}
-        {hasRetryWarning ? (
+        {hasRetryWarning && !sessionBlockedMessage ? (
           <div
             role="alert"
             className="border-t border-accent bg-accent px-4 py-2 text-white"
@@ -804,13 +551,28 @@ export function ExamRunner({
       {isAutoSubmitting ? (
         <main className="mx-auto flex flex-1 items-center justify-center px-4 py-12">
           <Card className="flex max-w-md flex-col items-center gap-3 text-center">
-            <Spinner size="lg" label="Submitting exam" className="text-accent" />
+            {autoSubmitRetrying ? (
+              <Spinner
+                size="lg"
+                label="Submitting exam"
+                className="text-accent"
+              />
+            ) : null}
             <h2 className="text-xl font-semibold text-ink">
               Time is up — submitting your exam
             </h2>
-            <p className="text-sm text-muted">
-              Finalizing your saved answers now...
+            <p role="status" className="text-sm text-muted">
+              {autoSubmitOfflineMessage ??
+                "Finalizing your saved answers now..."}
             </p>
+            {autoSubmitOfflineMessage ? (
+              <Button
+                variant="primary"
+                onClick={() => void performFinalSubmit(true)}
+              >
+                Try again
+              </Button>
+            ) : null}
           </Card>
         </main>
       ) : (
@@ -825,17 +587,27 @@ export function ExamRunner({
                       Question {currentIndex + 1} of {totalQuestions}
                     </span>
                     <span className="text-xs font-medium text-muted">
-                      {unsavedCount > 0 && !hasRetryWarning
-                        ? "Saving..."
-                        : hasRetryWarning
-                          ? "Not saved, retrying"
-                          : "All changes saved"}
+                      {sessionBlockedMessage
+                        ? "Saving disabled"
+                        : unsavedCount > 0 && !hasRetryWarning
+                          ? "Saving..."
+                          : hasRetryWarning
+                            ? "Not saved, retrying"
+                            : "All changes saved"}
                     </span>
                   </div>
 
-                  <p className="whitespace-pre-wrap text-lg leading-relaxed font-medium text-ink sm:text-xl">
-                    {currentQuestion.question_text}
-                  </p>
+                  <div className="whitespace-pre-wrap text-lg leading-relaxed font-medium text-ink sm:text-xl">
+                    <RichMathText text={currentQuestion.question_text} />
+                  </div>
+                  {currentQuestion.question_image_url ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img
+                      src={currentQuestion.question_image_url}
+                      alt={`Question ${currentIndex + 1} figure`}
+                      className="max-h-72 w-auto rounded-lg border border-line object-contain bg-bg"
+                    />
+                  ) : null}
 
                   <div
                     role="group"
@@ -875,8 +647,16 @@ export function ExamRunner({
                           >
                             {opt.displayLetter}
                           </span>
-                          <span className="text-base leading-snug font-medium">
-                            {opt.text}
+                          <span className="flex flex-col gap-2 text-base leading-snug font-medium">
+                            <RichMathText text={opt.text} />
+                            {opt.imageUrl ? (
+                              // eslint-disable-next-line @next/next/no-img-element
+                              <img
+                                src={opt.imageUrl}
+                                alt={`Option ${opt.displayLetter} figure`}
+                                className="max-h-36 w-auto rounded border border-line object-contain bg-white"
+                              />
+                            ) : null}
                           </span>
                         </button>
                       );
@@ -1012,11 +792,8 @@ export function ExamRunner({
           unsavedCount={unsavedCount}
           onStay={() => setShowLeaveDialog(false)}
           onLeave={() => {
-            finalizedRef.current = true;
-            delete document.documentElement.dataset.examActive;
-            if (document.fullscreenElement) {
-              void document.exitFullscreen().catch(() => {});
-            }
+            isFinalizedRef.current = true;
+            exitFullscreenIfActive();
             setShowLeaveDialog(false);
             router.push("/exams");
           }}

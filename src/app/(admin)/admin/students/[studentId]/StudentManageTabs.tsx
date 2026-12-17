@@ -3,8 +3,10 @@
 import { useId } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import type { StudentCombinedMarkRow } from "@/lib/admin/marks-queries";
+import type { StudentNotifyBy } from "@/lib/admin/students-actions";
 import { cn } from "@/lib/utils/cn";
 import type { ClassOption } from "../CreateStudentCard";
+import { StudentContactCard } from "./StudentContactCard";
 import { StudentEnrollmentsCard } from "./StudentEnrollmentsCard";
 import { StudentMarksHistoryCard } from "./StudentMarksHistoryCard";
 import { StudentPasswordResetCard } from "./StudentPasswordResetCard";
@@ -29,6 +31,9 @@ export interface StudentManageTabsProps {
   fullName: string;
   studentCode: string;
   isActive: boolean;
+  contactEmail: string | null;
+  contactPhone: string | null;
+  notifyBy: StudentNotifyBy;
   createdDateLabel: string;
   enrolledClasses: ClassOption[];
   availableClasses: ClassOption[];
@@ -40,6 +45,9 @@ export function StudentManageTabs({
   fullName,
   studentCode,
   isActive,
+  contactEmail,
+  contactPhone,
+  notifyBy,
   createdDateLabel,
   enrolledClasses,
   availableClasses,
@@ -132,6 +140,12 @@ export function StudentManageTabs({
             initialFullName={fullName}
             studentCode={studentCode}
             createdDateLabel={createdDateLabel}
+          />
+          <StudentContactCard
+            studentId={studentId}
+            initialEmail={contactEmail}
+            initialPhone={contactPhone}
+            initialNotifyBy={notifyBy}
           />
           <StudentStatusCard studentId={studentId} isActive={isActive} />
         </div>

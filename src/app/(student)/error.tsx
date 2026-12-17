@@ -1,5 +1,7 @@
 "use client";
 
+import { useEffect } from "react";
+import * as Sentry from "@sentry/nextjs";
 import { Button, Card } from "@/components/ui";
 
 export default function StudentError({
@@ -9,6 +11,12 @@ export default function StudentError({
   error: Error & { digest?: string };
   reset: () => void;
 }) {
+  useEffect(() => {
+    if (process.env.NEXT_PUBLIC_SENTRY_DSN) {
+      Sentry.captureException(error);
+    }
+  }, [error]);
+
   return (
     <Card className="mx-auto max-w-lg">
       <h2 className="text-lg font-semibold text-ink">Unable to load page</h2>

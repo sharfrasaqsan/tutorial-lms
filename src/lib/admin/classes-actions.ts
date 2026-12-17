@@ -2,6 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { requireAdmin } from "@/lib/auth/session";
+import { logError } from "@/lib/log";
 import { createClient } from "@/lib/supabase/server";
 import { isValidUuid } from "@/lib/utils/uuid";
 
@@ -57,6 +58,7 @@ export async function createClassAction(
   });
 
   if (error) {
+    await logError("admin.classes.create", error, { academicYear: parsed.academicYear });
     return {
       ok: false,
       error: "Could not create class. Please check your input and try again.",
@@ -101,6 +103,9 @@ export async function updateClassAction(
     .maybeSingle();
 
   if (error || !data) {
+    if (error) {
+      await logError("admin.classes.update", error, { classId });
+    }
     return { ok: false, error: "Unable to rename class. Please try again." };
   }
 
@@ -129,26 +134,66 @@ export async function deleteClassAction(
     .maybeSingle<{ id: string; name: string }>();
 
   if (fetchError || !cls) {
+    if (fetchError) {
+      await logError("admin.classes.delete.fetch", fetchError, { classId });
+    }
     return { ok: false, error: "Class not found." };
   }
 
-  const { count: examCount, error: examError } = await supabase
-    .from("exams")
-    .select("id", { count: "exact", head: true })
-    .eq("class_id", classId);
+  const [examsRes, notesRes, marksRes] = await Promise.all([
+    supabase
+      .from("exams")
+      .select("id", { count: "exact", head: true })
+      .eq("class_id", classId),
+    supabase
+      .from("notes")
+      .select("id", { count: "exact", head: true })
+      .eq("class_id", classId),
+    supabase
+      .from("paper_marks")
+      .select("id", { count: "exact", head: true })
+      .eq("class_id", classId),
+  ]);
 
-  if (examError) {
+  if (examsRes.error || notesRes.error || marksRes.error) {
+    await logError(
+      "admin.classes.delete.counts",
+      examsRes.error ?? notesRes.error ?? marksRes.error,
+      { classId }
+    );
     return {
       ok: false,
-      error: "Could not check whether this class has exams. Please try again.",
+      error: "Could not check whether this class has linked data. Please try again.",
     };
   }
 
-  if ((examCount ?? 0) > 0) {
-    const noun = examCount === 1 ? "exam" : "exams";
+  const examCount = examsRes.count ?? 0;
+  const noteCount = notesRes.count ?? 0;
+  const markCount = marksRes.count ?? 0;
+
+  const blockers: string[] = [];
+  if (examCount > 0) {
+    blockers.push(`${examCount} ${examCount === 1 ? "exam" : "exams"}`);
+  }
+  if (noteCount > 0) {
+    blockers.push(`${noteCount} ${noteCount === 1 ? "note" : "notes"}`);
+  }
+  if (markCount > 0) {
+    blockers.push(
+      `${markCount} ${markCount === 1 ? "paper mark" : "paper marks"}`
+    );
+  }
+
+  if (blockers.length > 0) {
+    const joined =
+      blockers.length === 1
+        ? blockers[0]
+        : blockers.length === 2
+          ? `${blockers[0]} and ${blockers[1]}`
+          : `${blockers.slice(0, -1).join(", ")}, and ${blockers[blockers.length - 1]}`;
     return {
       ok: false,
-      error: `Cannot delete "${cls.name}" because it has ${examCount} ${noun}. Delete its exams first.`,
+      error: `This class has ${joined}. Archive it instead, or delete those first.`,
     };
   }
 
@@ -158,16 +203,96 @@ export async function deleteClassAction(
     .eq("id", classId);
 
   if (deleteError) {
+    await logError("admin.classes.delete", deleteError, { classId });
     return {
       ok: false,
       error: "Could not delete class. Please try again.",
     };
   }
 
+  const { error: auditError } = await supabase.rpc("write_audit", {
+    p_action: "class.delete",
+    p_entity: "classes",
+    p_entity_id: classId,
+    p_before: { id: cls.id, name: cls.name },
+    p_after: null,
+  });
+  if (auditError) {
+    await logError("admin.classes.delete.audit", auditError, { classId });
+  }
+
   revalidatePath("/admin/classes");
   revalidatePath("/admin/students");
+  revalidatePath("/admin/notes");
+  revalidatePath("/admin/exams");
 
   return { ok: true, error: null };
+}
+
+async function setClassArchived(
+  classId: string,
+  isArchived: boolean
+): Promise<ClassActionResult> {
+  await requireAdmin();
+
+  if (!isValidUuid(classId)) {
+    return { ok: false, error: "Invalid class identifier." };
+  }
+
+  const supabase = await createClient();
+  const { data, error } = await supabase
+    .from("classes")
+    .update({ is_archived: isArchived })
+    .eq("id", classId)
+    .select("id")
+    .maybeSingle();
+
+  if (error || !data) {
+    if (error) {
+      await logError("admin.classes.archive", error, { classId, isArchived });
+    }
+    return {
+      ok: false,
+      error: isArchived
+        ? "Could not archive class. Please try again."
+        : "Could not unarchive class. Please try again.",
+    };
+  }
+
+  const { error: auditError } = await supabase.rpc("write_audit", {
+    p_action: isArchived ? "class.archive" : "class.unarchive",
+    p_entity: "classes",
+    p_entity_id: classId,
+    p_before: { is_archived: !isArchived },
+    p_after: { is_archived: isArchived },
+  });
+  if (auditError) {
+    await logError("admin.classes.archive.audit", auditError, { classId });
+  }
+
+  revalidatePath("/admin/classes");
+  revalidatePath(`/admin/classes/${classId}`);
+  revalidatePath("/admin/students");
+  revalidatePath("/admin/notes");
+  revalidatePath("/admin/exams");
+
+  return {
+    ok: true,
+    error: null,
+    message: isArchived ? "Class archived." : "Class restored.",
+  };
+}
+
+export async function archiveClassAction(
+  classId: string
+): Promise<ClassActionResult> {
+  return setClassArchived(classId, true);
+}
+
+export async function unarchiveClassAction(
+  classId: string
+): Promise<ClassActionResult> {
+  return setClassArchived(classId, false);
 }
 
 export async function enrollStudentsInClassAction(
@@ -196,6 +321,9 @@ export async function enrollStudentsInClassAction(
     .eq("is_active", true);
 
   if (checkError || !validStudents || validStudents.length === 0) {
+    if (checkError) {
+      await logError("admin.classes.enroll.check", checkError, { classId });
+    }
     return {
       ok: false,
       error: "No active students matched your selection.",
@@ -212,10 +340,28 @@ export async function enrollStudentsInClassAction(
     .upsert(rows, { onConflict: "class_id,student_id", ignoreDuplicates: true });
 
   if (enrollError) {
+    await logError("admin.classes.enroll", enrollError, {
+      classId,
+      count: rows.length,
+    });
     return {
       ok: false,
       error: "Could not enroll selected students. Please try again.",
     };
+  }
+
+  const { error: auditError } = await supabase.rpc("write_audit", {
+    p_action: "enrollment.bulk_add",
+    p_entity: "classes",
+    p_entity_id: classId,
+    p_before: null,
+    p_after: {
+      class_id: classId,
+      student_ids: validStudents.map((s) => s.id),
+    },
+  });
+  if (auditError) {
+    await logError("admin.classes.enroll.audit", auditError, { classId });
   }
 
   revalidatePath(`/admin/classes/${classId}`);
@@ -247,10 +393,25 @@ export async function removeStudentFromClassAction(
     .eq("student_id", studentId);
 
   if (error) {
+    await logError("admin.classes.unenroll", error, { classId, studentId });
     return {
       ok: false,
       error: "Could not remove student from class. Please try again.",
     };
+  }
+
+  const { error: auditError } = await supabase.rpc("write_audit", {
+    p_action: "enrollment.remove",
+    p_entity: "enrollments",
+    p_entity_id: classId,
+    p_before: { class_id: classId, student_id: studentId },
+    p_after: null,
+  });
+  if (auditError) {
+    await logError("admin.classes.unenroll.audit", auditError, {
+      classId,
+      studentId,
+    });
   }
 
   revalidatePath(`/admin/classes/${classId}`);
@@ -258,4 +419,82 @@ export async function removeStudentFromClassAction(
   revalidatePath("/admin/students");
 
   return { ok: true, error: null };
+}
+
+
+export interface RolloverActionResult {
+  ok: boolean;
+  error: string | null;
+  summary?: {
+    classesCreated: number;
+    classesArchived: number;
+    enrollmentsCreated: number;
+  };
+}
+
+export async function rolloverAcademicYearAction(input: {
+  sourceClassIds: string[];
+  targetYear: number;
+  archiveSource: boolean;
+  studentIds: string[];
+}): Promise<RolloverActionResult> {
+  await requireAdmin();
+
+  const sourceIds = Array.from(new Set(input.sourceClassIds)).filter(isValidUuid);
+  if (sourceIds.length === 0) {
+    return { ok: false, error: "Select at least one class to roll over." };
+  }
+
+  if (
+    !Number.isInteger(input.targetYear) ||
+    input.targetYear < 2000 ||
+    input.targetYear > 2100
+  ) {
+    return {
+      ok: false,
+      error: "Target academic year must be between 2000 and 2100.",
+    };
+  }
+
+  const studentIds = Array.from(new Set(input.studentIds)).filter(isValidUuid);
+
+  const supabase = await createClient();
+  const { data, error } = await supabase.rpc("admin_rollover_academic_year", {
+    p_source_class_ids: sourceIds,
+    p_target_year: input.targetYear,
+    p_archive_source: input.archiveSource,
+    p_student_ids: studentIds,
+  });
+
+  if (error) {
+    await logError("admin.classes.rollover", error, {
+      targetYear: input.targetYear,
+      sourceCount: sourceIds.length,
+    });
+    return {
+      ok: false,
+      error: "Could not complete academic-year rollover. Please try again.",
+    };
+  }
+
+  const payload = (data ?? {}) as {
+    classes_created?: number;
+    classes_archived?: number;
+    enrollments_created?: number;
+  };
+
+  revalidatePath("/admin/classes");
+  revalidatePath("/admin/students");
+  revalidatePath("/admin/notes");
+  revalidatePath("/admin/exams");
+
+  return {
+    ok: true,
+    error: null,
+    summary: {
+      classesCreated: payload.classes_created ?? 0,
+      classesArchived: payload.classes_archived ?? 0,
+      enrollmentsCreated: payload.enrollments_created ?? 0,
+    },
+  };
 }

@@ -1,8 +1,10 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { requireAdmin } from "@/lib/auth/session";
-import { getExamLockState, type McqOption } from "@/lib/exams/status";
+import { requireAdmin, requireStaff } from "@/lib/auth/session";
+import { parseDbError, type DbErrorInput } from "@/lib/errors/db-errors";
+import type { McqOption } from "@/lib/exams/status";
+import { logError } from "@/lib/log";
 import { createClient } from "@/lib/supabase/server";
 import { colomboDateTimeLocalToUtcIso } from "@/lib/utils/datetime";
 import { isValidUuid } from "@/lib/utils/uuid";
@@ -21,6 +23,26 @@ export interface QuestionDraftInput {
   option_c: string;
   option_d: string;
   correct_option: McqOption;
+  question_image_path?: string | null;
+  option_a_image_path?: string | null;
+  option_b_image_path?: string | null;
+  option_c_image_path?: string | null;
+  option_d_image_path?: string | null;
+}
+
+export interface QuestionImageUploadTokenResult {
+  ok: boolean;
+  error: string | null;
+  objectKey?: string;
+  path?: string;
+  token?: string;
+}
+
+export interface QuestionImageFinalizeResult {
+  ok: boolean;
+  error: string | null;
+  path?: string;
+  signedUrl?: string;
 }
 
 function validateExamScheduleInput(input: {
@@ -104,10 +126,25 @@ function validateQuestionPayload(
   const correct = input.correct_option;
 
   if (!question_text) return { error: `${prefix}Question text is required.` };
+  if (question_text.length > 2000) {
+    return { error: `${prefix}Question text cannot exceed 2000 characters.` };
+  }
   if (!option_a) return { error: `${prefix}Option A is required.` };
+  if (option_a.length > 500) {
+    return { error: `${prefix}Option A cannot exceed 500 characters.` };
+  }
   if (!option_b) return { error: `${prefix}Option B is required.` };
+  if (option_b.length > 500) {
+    return { error: `${prefix}Option B cannot exceed 500 characters.` };
+  }
   if (!option_c) return { error: `${prefix}Option C is required.` };
+  if (option_c.length > 500) {
+    return { error: `${prefix}Option C cannot exceed 500 characters.` };
+  }
   if (!option_d) return { error: `${prefix}Option D is required.` };
+  if (option_d.length > 500) {
+    return { error: `${prefix}Option D cannot exceed 500 characters.` };
+  }
 
   const normalized = [option_a, option_b, option_c, option_d].map((opt) =>
     opt.toLowerCase()
@@ -148,7 +185,7 @@ export async function createExamAction(input: {
   closesAtColombo: string;
   durationMinutes: number;
 }): Promise<ExamActionResult> {
-  await requireAdmin();
+  await requireStaff();
 
   const parsed = validateExamScheduleInput(input);
   if ("error" in parsed) {
@@ -164,6 +201,11 @@ export async function createExamAction(input: {
     .maybeSingle();
 
   if (classErr || !cls) {
+    if (classErr) {
+      await logError("admin.exams.create.classCheck", classErr, {
+        classId: parsed.classId,
+      });
+    }
     return { ok: false, error: "Selected class does not exist." };
   }
 
@@ -181,6 +223,9 @@ export async function createExamAction(input: {
     .single<{ id: string }>();
 
   if (error || !created) {
+    if (error) {
+      await logError("admin.exams.create", error, { classId: parsed.classId });
+    }
     return {
       ok: false,
       error: "Could not create exam. Please check your inputs and try again.",
@@ -197,6 +242,13 @@ export async function createExamAction(input: {
   };
 }
 
+export interface KeyCorrectionResult {
+  ok: boolean;
+  error: string | null;
+  attemptsAffected?: number;
+  resultsChanged?: number;
+}
+
 export async function updateExamAction(
   examId: string,
   input: {
@@ -207,7 +259,7 @@ export async function updateExamAction(
     durationMinutes: number;
   }
 ): Promise<ExamActionResult> {
-  await requireAdmin();
+  await requireStaff();
 
   if (!isValidUuid(examId)) {
     return { ok: false, error: "Invalid exam identifier." };
@@ -219,63 +271,18 @@ export async function updateExamAction(
   }
 
   const supabase = await createClient();
+  const { error } = await supabase.rpc("admin_update_exam", {
+    p_exam_id: examId,
+    p_class_id: parsed.classId,
+    p_title: parsed.title,
+    p_opens_at: parsed.opensAtUtc,
+    p_closes_at: parsed.closesAtUtc,
+    p_duration_minutes: parsed.durationMinutes,
+  });
 
-  const [examRes, attemptsRes] = await Promise.all([
-    supabase
-      .from("exams")
-      .select("id, is_published, opens_at, closes_at")
-      .eq("id", examId)
-      .maybeSingle<{
-        id: string;
-        is_published: boolean;
-        opens_at: string;
-        closes_at: string;
-      }>(),
-    supabase
-      .from("attempts")
-      .select("id", { count: "exact", head: true })
-      .eq("exam_id", examId),
-  ]);
-
-  if (examRes.error || !examRes.data) {
-    return { ok: false, error: "Exam not found." };
-  }
-
-  if (attemptsRes.error) {
-    return { ok: false, error: "Unable to verify attempt status." };
-  }
-
-  const lockState = getExamLockState(
-    examRes.data,
-    attemptsRes.count ?? 0,
-    Date.now()
-  );
-
-  if (!lockState.canEditSchedule) {
-    return {
-      ok: false,
-      error:
-        lockState.scheduleLockReason ??
-        "Exam times cannot be modified right now.",
-    };
-  }
-
-  const { error: updateError } = await supabase
-    .from("exams")
-    .update({
-      class_id: parsed.classId,
-      title: parsed.title,
-      opens_at: parsed.opensAtUtc,
-      closes_at: parsed.closesAtUtc,
-      duration_minutes: parsed.durationMinutes,
-    })
-    .eq("id", examId);
-
-  if (updateError) {
-    return {
-      ok: false,
-      error: "Could not save exam schedule changes. Please try again.",
-    };
+  if (error) {
+    await logError("admin.exams.update", error, { examId });
+    return { ok: false, error: mapRpcError(error) };
   }
 
   revalidateExamPaths(examId);
@@ -291,75 +298,21 @@ export async function setExamPublishedAction(
   examId: string,
   nextPublished: boolean
 ): Promise<ExamActionResult> {
-  await requireAdmin();
+  await requireStaff();
 
   if (!isValidUuid(examId)) {
     return { ok: false, error: "Invalid exam identifier." };
   }
 
   const supabase = await createClient();
+  const { error } = await supabase.rpc("admin_set_exam_published", {
+    p_exam_id: examId,
+    p_published: nextPublished,
+  });
 
-  const [examRes, questionsRes, attemptsRes] = await Promise.all([
-    supabase
-      .from("exams")
-      .select("id, is_published, opens_at, closes_at")
-      .eq("id", examId)
-      .maybeSingle<{
-        id: string;
-        is_published: boolean;
-        opens_at: string;
-        closes_at: string;
-      }>(),
-    supabase
-      .from("questions")
-      .select("id", { count: "exact", head: true })
-      .eq("exam_id", examId),
-    supabase
-      .from("attempts")
-      .select("id", { count: "exact", head: true })
-      .eq("exam_id", examId),
-  ]);
-
-  if (examRes.error || !examRes.data) {
-    return { ok: false, error: "Exam not found." };
-  }
-
-  if (questionsRes.error || attemptsRes.error) {
-    return { ok: false, error: "Unable to verify exam readiness." };
-  }
-
-  const questionCount = questionsRes.count ?? 0;
-  const attemptCount = attemptsRes.count ?? 0;
-
-  if (nextPublished) {
-    if (questionCount === 0) {
-      return {
-        ok: false,
-        error: "Add at least one question before publishing this exam.",
-      };
-    }
-  } else {
-    const lockState = getExamLockState(examRes.data, attemptCount, Date.now());
-    if (!lockState.canUnpublish) {
-      return {
-        ok: false,
-        error:
-          lockState.unpublishLockReason ??
-          "Cannot unpublish this exam.",
-      };
-    }
-  }
-
-  const { error: updateError } = await supabase
-    .from("exams")
-    .update({ is_published: nextPublished })
-    .eq("id", examId);
-
-  if (updateError) {
-    return {
-      ok: false,
-      error: "Could not update publish status. Please try again.",
-    };
+  if (error) {
+    await logError("admin.exams.setPublished", error, { examId, nextPublished });
+    return { ok: false, error: mapRpcError(error) };
   }
 
   revalidateExamPaths(examId);
@@ -376,64 +329,20 @@ export async function setExamPublishedAction(
 export async function deleteExamAction(
   examId: string
 ): Promise<ExamActionResult> {
-  await requireAdmin();
+  await requireStaff();
 
   if (!isValidUuid(examId)) {
     return { ok: false, error: "Invalid exam identifier." };
   }
 
   const supabase = await createClient();
+  const { error } = await supabase.rpc("admin_delete_exam", {
+    p_exam_id: examId,
+  });
 
-  const [examRes, attemptsRes] = await Promise.all([
-    supabase
-      .from("exams")
-      .select("id, is_published, opens_at, closes_at")
-      .eq("id", examId)
-      .maybeSingle<{
-        id: string;
-        is_published: boolean;
-        opens_at: string;
-        closes_at: string;
-      }>(),
-    supabase
-      .from("attempts")
-      .select("id", { count: "exact", head: true })
-      .eq("exam_id", examId),
-  ]);
-
-  if (examRes.error || !examRes.data) {
-    return { ok: false, error: "Exam not found." };
-  }
-
-  if (attemptsRes.error) {
-    return { ok: false, error: "Unable to check exam attempts." };
-  }
-
-  const lockState = getExamLockState(
-    examRes.data,
-    attemptsRes.count ?? 0,
-    Date.now()
-  );
-
-  if (!lockState.canDelete) {
-    return {
-      ok: false,
-      error:
-        lockState.deleteLockReason ??
-        "Only draft exams with no attempts can be deleted.",
-    };
-  }
-
-  const { error: deleteError } = await supabase
-    .from("exams")
-    .delete()
-    .eq("id", examId);
-
-  if (deleteError) {
-    return {
-      ok: false,
-      error: "Could not delete exam. Please try again.",
-    };
+  if (error) {
+    await logError("admin.exams.delete", error, { examId });
+    return { ok: false, error: mapRpcError(error) };
   }
 
   revalidateExamPaths();
@@ -441,11 +350,105 @@ export async function deleteExamAction(
   return { ok: true, error: null };
 }
 
-function mapRpcError(message: string): string {
-  if (message.includes("Could not find the function")) {
+export async function correctAnswerKeyAction(
+  examId: string,
+  questionId: string,
+  newOption: McqOption,
+  reason: string
+): Promise<KeyCorrectionResult> {
+  await requireAdmin();
+
+  if (!isValidUuid(examId) || !isValidUuid(questionId)) {
+    return { ok: false, error: "Invalid exam or question identifier." };
+  }
+
+  if (!["A", "B", "C", "D"].includes(newOption)) {
+    return { ok: false, error: "Select a valid option (A, B, C, or D)." };
+  }
+
+  if (reason.trim().length < 2) {
+    return { ok: false, error: "Enter a brief reason for this key correction." };
+  }
+
+  const supabase = await createClient();
+  const { data, error } = await supabase.rpc("admin_correct_answer_key", {
+    p_question_id: questionId,
+    p_new_option: newOption,
+    p_reason: reason.trim(),
+  });
+
+  if (error) {
+    await logError("admin.exams.correctKey", error, { examId, questionId });
+    return { ok: false, error: mapRpcError(error) };
+  }
+
+  const payload = (data ?? {}) as {
+    attempts_affected?: number;
+    results_changed?: number;
+  };
+
+  revalidateExamPaths(examId);
+  revalidatePath("/admin/marks");
+  revalidatePath("/marks");
+  revalidatePath("/home");
+
+  return {
+    ok: true,
+    error: null,
+    attemptsAffected: payload.attempts_affected ?? 0,
+    resultsChanged: payload.results_changed ?? 0,
+  };
+}
+
+export async function voidQuestionAction(
+  examId: string,
+  questionId: string,
+  policy: "award_all" | "exclude"
+): Promise<KeyCorrectionResult> {
+  await requireAdmin();
+
+  if (!isValidUuid(examId) || !isValidUuid(questionId)) {
+    return { ok: false, error: "Invalid exam or question identifier." };
+  }
+
+  const supabase = await createClient();
+  const { data, error } = await supabase.rpc("admin_void_question", {
+    p_question_id: questionId,
+    p_policy: policy,
+  });
+
+  if (error) {
+    await logError("admin.exams.voidQuestion", error, {
+      examId,
+      questionId,
+      policy,
+    });
+    return { ok: false, error: mapRpcError(error) };
+  }
+
+  const payload = (data ?? {}) as {
+    attempts_affected?: number;
+    results_changed?: number;
+  };
+
+  revalidateExamPaths(examId);
+  revalidatePath("/admin/marks");
+  revalidatePath("/marks");
+  revalidatePath("/home");
+
+  return {
+    ok: true,
+    error: null,
+    attemptsAffected: payload.attempts_affected ?? 0,
+    resultsChanged: payload.results_changed ?? 0,
+  };
+}
+
+function mapRpcError(error: DbErrorInput): string {
+  if (error.code === "PGRST202") {
     return "Run migration 20261213000005_admin_exam_questions_rpc.sql in the Supabase SQL Editor first.";
   }
-  return message;
+  return parseDbError(error).message;
 }
 
 export async function saveSingleQuestionAction(
@@ -453,7 +456,7 @@ export async function saveSingleQuestionAction(
   questionId: string | null,
   draft: QuestionDraftInput
 ): Promise<ExamActionResult> {
-  await requireAdmin();
+  await requireStaff();
 
   if (!isValidUuid(examId)) {
     return { ok: false, error: "Invalid exam identifier." };
@@ -478,12 +481,21 @@ export async function saveSingleQuestionAction(
     p_option_c: validated.option_c,
     p_option_d: validated.option_d,
     p_correct_option: validated.correct_option,
+    p_question_image_path: draft.question_image_path?.trim() || null,
+    p_option_a_image_path: draft.option_a_image_path?.trim() || null,
+    p_option_b_image_path: draft.option_b_image_path?.trim() || null,
+    p_option_c_image_path: draft.option_c_image_path?.trim() || null,
+    p_option_d_image_path: draft.option_d_image_path?.trim() || null,
   });
 
   if (error) {
+    await logError("admin.exams.saveQuestion", error, {
+      examId,
+      questionId: questionId ?? "new",
+    });
     return {
       ok: false,
-      error: mapRpcError(error.message),
+      error: mapRpcError(error),
     };
   }
 
@@ -500,7 +512,7 @@ export async function deleteSingleQuestionAction(
   examId: string,
   questionId: string
 ): Promise<ExamActionResult> {
-  await requireAdmin();
+  await requireStaff();
 
   if (!isValidUuid(examId) || !isValidUuid(questionId)) {
     return { ok: false, error: "Invalid exam or question identifier." };
@@ -513,9 +525,10 @@ export async function deleteSingleQuestionAction(
   });
 
   if (error) {
+    await logError("admin.exams.deleteQuestion", error, { examId, questionId });
     return {
       ok: false,
-      error: mapRpcError(error.message),
+      error: mapRpcError(error),
     };
   }
 
@@ -529,7 +542,7 @@ export async function bulkImportQuestionsAction(
   mode: "replace" | "append",
   rows: QuestionDraftInput[]
 ): Promise<ExamActionResult> {
-  await requireAdmin();
+  await requireStaff();
 
   if (!isValidUuid(examId)) {
     return { ok: false, error: "Invalid exam identifier." };
@@ -569,9 +582,14 @@ export async function bulkImportQuestionsAction(
   );
 
   if (error) {
+    await logError("admin.exams.bulkImportQuestions", error, {
+      examId,
+      mode,
+      rowCount: sanitized.length,
+    });
     return {
       ok: false,
-      error: mapRpcError(error.message),
+      error: mapRpcError(error),
     };
   }
 
@@ -586,5 +604,268 @@ export async function bulkImportQuestionsAction(
       mode === "replace"
         ? `Replaced exam questions with ${count} imported ${count === 1 ? "question" : "questions"}.`
         : `Added ${count} imported ${count === 1 ? "question" : "questions"}.`,
+  };
+}
+
+
+export async function extendAttemptAction(
+  examId: string,
+  attemptId: string,
+  minutes: number
+): Promise<ExamActionResult> {
+  await requireAdmin();
+
+  if (!isValidUuid(examId) || !isValidUuid(attemptId)) {
+    return { ok: false, error: "Invalid exam or attempt identifier." };
+  }
+
+  if (!Number.isInteger(minutes) || minutes < 1 || minutes > 180) {
+    return {
+      ok: false,
+      error: "Extension minutes must be a whole number between 1 and 180.",
+    };
+  }
+
+  const supabase = await createClient();
+  const { error } = await supabase.rpc("admin_extend_attempt", {
+    p_attempt_id: attemptId,
+    p_minutes: minutes,
+  });
+
+  if (error) {
+    await logError("admin.exams.extendAttempt", error, {
+      examId,
+      attemptId,
+      minutes,
+    });
+    return { ok: false, error: mapRpcError(error) };
+  }
+
+  revalidateExamPaths(examId);
+  revalidatePath(`/admin/exams/${examId}/live`);
+  revalidatePath("/admin/marks");
+  revalidatePath(`/exams/${attemptId}`);
+
+  return {
+    ok: true,
+    error: null,
+    message: `Extended attempt by ${minutes} ${minutes === 1 ? "minute" : "minutes"}.`,
+  };
+}
+
+export async function forceSubmitAttemptAction(
+  examId: string,
+  attemptId: string
+): Promise<ExamActionResult> {
+  await requireAdmin();
+
+  if (!isValidUuid(examId) || !isValidUuid(attemptId)) {
+    return { ok: false, error: "Invalid exam or attempt identifier." };
+  }
+
+  const supabase = await createClient();
+  const { error } = await supabase.rpc("admin_force_submit_attempt", {
+    p_attempt_id: attemptId,
+  });
+
+  if (error) {
+    await logError("admin.exams.forceSubmitAttempt", error, {
+      examId,
+      attemptId,
+    });
+    return { ok: false, error: mapRpcError(error) };
+  }
+
+  revalidateExamPaths(examId);
+  revalidatePath(`/admin/exams/${examId}/live`);
+  revalidatePath("/admin/marks");
+  revalidatePath(`/exams/${attemptId}`);
+  revalidatePath(`/exams/${attemptId}/result`);
+  revalidatePath("/marks");
+
+  return {
+    ok: true,
+    error: null,
+    message: "Attempt force-submitted and graded.",
+  };
+}
+
+
+const QUESTION_MEDIA_BUCKET = "question-media";
+const MAX_QUESTION_IMAGE_BYTES = 2 * 1024 * 1024; // 2 MB
+
+function detectImageTypeFromMagic(
+  bytes: Uint8Array
+): "image/jpeg" | "image/png" | "image/webp" | null {
+  if (
+    bytes.length >= 3 &&
+    bytes[0] === 0xff &&
+    bytes[1] === 0xd8 &&
+    bytes[2] === 0xff
+  ) {
+    return "image/jpeg";
+  }
+  if (
+    bytes.length >= 8 &&
+    bytes[0] === 0x89 &&
+    bytes[1] === 0x50 &&
+    bytes[2] === 0x4e &&
+    bytes[3] === 0x47 &&
+    bytes[4] === 0x0d &&
+    bytes[5] === 0x0a &&
+    bytes[6] === 0x1a &&
+    bytes[7] === 0x0a
+  ) {
+    return "image/png";
+  }
+  if (
+    bytes.length >= 12 &&
+    bytes[0] === 0x52 &&
+    bytes[1] === 0x49 &&
+    bytes[2] === 0x46 &&
+    bytes[3] === 0x46 &&
+    bytes[8] === 0x57 &&
+    bytes[9] === 0x45 &&
+    bytes[10] === 0x42 &&
+    bytes[11] === 0x50
+  ) {
+    return "image/webp";
+  }
+  return null;
+}
+
+export async function createQuestionImageUploadAction(
+  examId: string,
+  ext: "jpg" | "png" | "webp",
+  fileSize: number
+): Promise<QuestionImageUploadTokenResult> {
+  await requireStaff();
+
+  if (!isValidUuid(examId)) {
+    return { ok: false, error: "Invalid exam identifier." };
+  }
+
+  if (!["jpg", "png", "webp"].includes(ext)) {
+    return { ok: false, error: "Only JPEG, PNG, and WebP images are allowed." };
+  }
+
+  if (
+    !Number.isFinite(fileSize) ||
+    fileSize < 1 ||
+    fileSize > MAX_QUESTION_IMAGE_BYTES
+  ) {
+    return { ok: false, error: "Image must be between 1 byte and 2 MB." };
+  }
+
+  const objectKey = `${examId}/${crypto.randomUUID()}.${ext}`;
+  const supabase = await createClient();
+
+  const { data: signed, error } = await supabase.storage
+    .from(QUESTION_MEDIA_BUCKET)
+    .createSignedUploadUrl(objectKey);
+
+  if (error || !signed) {
+    await logError("admin.exams.questionImage.signUpload", error, { examId });
+    return {
+      ok: false,
+      error: "Could not prepare image upload. Ensure migration 19 is applied.",
+    };
+  }
+
+  return {
+    ok: true,
+    error: null,
+    objectKey,
+    path: signed.path,
+    token: signed.token,
+  };
+}
+
+export async function finalizeQuestionImageAction(
+  examId: string,
+  objectKey: string
+): Promise<QuestionImageFinalizeResult> {
+  await requireStaff();
+
+  if (!isValidUuid(examId)) {
+    return { ok: false, error: "Invalid exam identifier." };
+  }
+
+  const expectedPrefix = `${examId}/`;
+  if (
+    !objectKey.startsWith(expectedPrefix) ||
+    objectKey.includes("..") ||
+    !/\.(jpg|png|webp)$/i.test(objectKey)
+  ) {
+    return { ok: false, error: "Invalid image path." };
+  }
+
+  const baseName = objectKey.slice(expectedPrefix.length);
+  if (!baseName || baseName.includes("/")) {
+    return { ok: false, error: "Invalid image path." };
+  }
+
+  const supabase = await createClient();
+  const cleanup = async () => {
+    await supabase.storage.from(QUESTION_MEDIA_BUCKET).remove([objectKey]);
+  };
+
+  const { data: listed, error: listErr } = await supabase.storage
+    .from(QUESTION_MEDIA_BUCKET)
+    .list(examId, { search: baseName, limit: 10 });
+
+  const fileEntry = listed?.find((item) => item.name === baseName);
+  const rawSize = (fileEntry?.metadata as { size?: unknown } | null)?.size;
+  const actualSize = typeof rawSize === "number" ? rawSize : Number(rawSize);
+
+  if (
+    listErr ||
+    !fileEntry ||
+    !Number.isFinite(actualSize) ||
+    actualSize < 12 ||
+    actualSize > MAX_QUESTION_IMAGE_BYTES
+  ) {
+    await cleanup();
+    return {
+      ok: false,
+      error: "Uploaded image could not be verified or exceeds 2 MB.",
+    };
+  }
+
+  const { data: signedRead, error: signErr } = await supabase.storage
+    .from(QUESTION_MEDIA_BUCKET)
+    .createSignedUrl(objectKey, 300);
+
+  if (signErr || !signedRead?.signedUrl) {
+    await cleanup();
+    return { ok: false, error: "Could not verify uploaded image." };
+  }
+
+  try {
+    const headRes = await fetch(signedRead.signedUrl, {
+      headers: { Range: "bytes=0-15" },
+    });
+    if (!headRes.ok) {
+      await cleanup();
+      return { ok: false, error: "Could not verify uploaded image bytes." };
+    }
+    const bytes = new Uint8Array(await headRes.arrayBuffer());
+    if (!detectImageTypeFromMagic(bytes)) {
+      await cleanup();
+      return {
+        ok: false,
+        error: "File is not a valid JPEG, PNG, or WebP image.",
+      };
+    }
+  } catch {
+    await cleanup();
+    return { ok: false, error: "Could not verify uploaded image bytes." };
+  }
+
+  return {
+    ok: true,
+    error: null,
+    path: objectKey,
+    signedUrl: signedRead.signedUrl,
   };
 }

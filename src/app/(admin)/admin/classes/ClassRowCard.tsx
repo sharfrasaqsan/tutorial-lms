@@ -4,7 +4,9 @@ import { useState, useTransition } from "react";
 import Link from "next/link";
 import { Badge, Button, Card, Input } from "@/components/ui";
 import {
+  archiveClassAction,
   deleteClassAction,
+  unarchiveClassAction,
   updateClassAction,
 } from "@/lib/admin/classes-actions";
 
@@ -12,6 +14,7 @@ export interface ClassListItem {
   id: string;
   name: string;
   academic_year: number;
+  is_archived: boolean;
   enrolledCount: number;
   examCount: number;
 }
@@ -19,6 +22,7 @@ export interface ClassListItem {
 export function ClassRowCard({ item }: { item: ClassListItem }) {
   const [isEditing, setIsEditing] = useState(false);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const [confirmName, setConfirmName] = useState("");
   const [name, setName] = useState(item.name);
   const [year, setYear] = useState(String(item.academic_year));
   const [error, setError] = useState<string | null>(null);
@@ -52,12 +56,29 @@ export function ClassRowCard({ item }: { item: ClassListItem }) {
 
   function handleDelete() {
     setError(null);
+    if (confirmName.trim() !== item.name) {
+      setError(`Type "${item.name}" to confirm deletion.`);
+      return;
+    }
 
     startTransition(async () => {
       const result = await deleteClassAction(item.id);
       if (!result.ok) {
         setError(result.error);
         setConfirmingDelete(false);
+        setConfirmName("");
+      }
+    });
+  }
+
+  function handleToggleArchive() {
+    setError(null);
+    startTransition(async () => {
+      const result = item.is_archived
+        ? await unarchiveClassAction(item.id)
+        : await archiveClassAction(item.id);
+      if (!result.ok) {
+        setError(result.error);
       }
     });
   }
@@ -115,6 +136,9 @@ export function ClassRowCard({ item }: { item: ClassListItem }) {
                 {item.name}
               </Link>
               <Badge variant="neutral">{item.academic_year}</Badge>
+              {item.is_archived ? (
+                <Badge variant="muted">Archived</Badge>
+              ) : null}
             </div>
             <p className="mt-1 text-sm text-muted">
               {item.enrolledCount}{" "}
@@ -138,11 +162,28 @@ export function ClassRowCard({ item }: { item: ClassListItem }) {
               Rename
             </Button>
 
+            <Button
+              variant="secondary"
+              disabled={isPending}
+              onClick={handleToggleArchive}
+            >
+              {item.is_archived ? "Unarchive" : "Archive"}
+            </Button>
+
             {confirmingDelete ? (
-              <>
+              <div className="flex flex-wrap items-end gap-2">
+                <div className="w-48">
+                  <Input
+                    label={`Type "${item.name}"`}
+                    value={confirmName}
+                    onChange={(e) => setConfirmName(e.target.value)}
+                    disabled={isPending}
+                  />
+                </div>
                 <Button
                   variant="primary"
                   isLoading={isPending}
+                  disabled={confirmName.trim() !== item.name}
                   onClick={handleDelete}
                 >
                   Confirm delete
@@ -150,17 +191,21 @@ export function ClassRowCard({ item }: { item: ClassListItem }) {
                 <Button
                   variant="secondary"
                   disabled={isPending}
-                  onClick={() => setConfirmingDelete(false)}
+                  onClick={() => {
+                    setConfirmingDelete(false);
+                    setConfirmName("");
+                  }}
                 >
                   Cancel
                 </Button>
-              </>
+              </div>
             ) : (
               <Button
                 variant="secondary"
                 disabled={isPending}
                 onClick={() => {
                   setError(null);
+                  setConfirmName("");
                   setConfirmingDelete(true);
                 }}
               >

@@ -65,9 +65,9 @@ export function StudentPasswordResetCard({
         >
           <div className="min-w-0 flex-1">
             <Input
-              label="New password (min 6 characters)"
+              label="New password (min 8 characters)"
               type="text"
-              placeholder="k7m4-p9x2"
+              placeholder="k7m4-p9x2-m3n8"
               value={newPassword}
               onChange={(e) => setNewPassword(e.target.value)}
               autoComplete="off"

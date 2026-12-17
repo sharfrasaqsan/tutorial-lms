@@ -13,6 +13,7 @@ import {
 import type {
   StudentClassRef,
   StudentMarkListItem,
+  StudentTrendComparisonItem,
 } from "@/lib/student/dashboard-queries";
 import { MarksProgressChart } from "./MarksProgressChart";
 
@@ -21,9 +22,11 @@ const STUDENT_MARKS_PAGE_SIZE = 15;
 export function StudentMarksView({
   classes,
   marks,
+  trendPoints = [],
 }: {
   classes: StudentClassRef[];
   marks: StudentMarkListItem[];
+  trendPoints?: StudentTrendComparisonItem[];
 }) {
   const [selectedClassId, setSelectedClassId] = useState("all");
   const [page, setPage] = useState(1);
@@ -33,6 +36,11 @@ export function StudentMarksView({
     if (selectedClassId === "all") return marks;
     return marks.filter((m) => m.classId === selectedClassId);
   }, [marks, selectedClassId]);
+
+  const filteredTrend = useMemo(() => {
+    if (selectedClassId === "all") return trendPoints;
+    return trendPoints.filter((t) => t.classId === selectedClassId);
+  }, [trendPoints, selectedClassId]);
 
   const pagedMarks = useMemo(
     () => paginateItems(filteredMarks, page, STUDENT_MARKS_PAGE_SIZE),
@@ -85,7 +93,7 @@ export function StudentMarksView({
         </Card>
       ) : null}
 
-      <MarksProgressChart marks={filteredMarks} />
+      <MarksProgressChart marks={filteredMarks} trendPoints={filteredTrend} />
 
       {filteredMarks.length === 0 ? (
         <EmptyState
@@ -129,13 +137,19 @@ export function StudentMarksView({
                   </div>
 
                   <div className="shrink-0 text-right">
-                    <p className="font-display text-2xl font-bold text-ink">
-                      {item.percentageLabel}
-                      <span className="text-sm font-semibold text-muted">
-                        {" "}
-                        / 100
-                      </span>
-                    </p>
+                    {item.isAbsent ? (
+                      <p className="font-display text-lg font-bold text-muted">
+                        Absent
+                      </p>
+                    ) : (
+                      <p className="font-display text-2xl font-bold text-ink">
+                        {item.percentageLabel}
+                        <span className="text-sm font-semibold text-muted">
+                          {" "}
+                          / 100
+                        </span>
+                      </p>
+                    )}
                     <p className="mt-0.5 text-xs text-muted">
                       {item.type === "Online"
                         ? `${item.detailLabel} · View result`

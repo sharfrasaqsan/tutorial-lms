@@ -1,6 +1,8 @@
 "use client";
 
+import * as Sentry from "@sentry/nextjs";
 import Link from "next/link";
+import { useEffect } from "react";
 import { Button, Card } from "@/components/ui";
 
 export default function LiveExamError({
@@ -10,6 +12,10 @@ export default function LiveExamError({
   error: Error & { digest?: string };
   reset: () => void;
 }) {
+  useEffect(() => {
+    Sentry.captureException(error);
+  }, [error]);
+
   return (
     <main className="mx-auto flex min-h-dvh max-w-lg items-center px-4 py-12">
       <Card className="w-full">

@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useMemo, useState } from "react";
+import { useId, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { NavIcon } from "@/components/layout/NavIcons";
@@ -9,12 +9,9 @@ import {
   Card,
   EmptyState,
   Input,
-  paginateItems,
   Pagination,
 } from "@/components/ui";
 import type { ClassOption } from "./CreateStudentCard";
-
-const STUDENTS_PAGE_SIZE = 20;
 
 export interface StudentDirectoryRow {
   id: string;
@@ -30,24 +27,30 @@ export interface StudentDirectoryRow {
 
 export function StudentsDirectoryCard({
   students,
+  totalStudents,
+  currentPage,
+  pageSize,
   classes,
 }: {
   students: StudentDirectoryRow[];
+  totalStudents: number;
+  currentPage: number;
+  pageSize: number;
   classes: ClassOption[];
 }) {
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
-  const search = searchParams.get("q") ?? "";
+  const urlQ = searchParams.get("q") ?? "";
   const classFilter = searchParams.get("classId") ?? "all";
-  const [page, setPage] = useState(1);
+  const [searchInput, setSearchInput] = useState(urlQ);
   const selectId = useId();
 
   function updateFilterParams(nextQ: string, nextClassId: string) {
-    setPage(1);
     const params = new URLSearchParams(searchParams.toString());
+    params.delete("page");
     if (nextQ.trim()) {
-      params.set("q", nextQ);
+      params.set("q", nextQ.trim());
     } else {
       params.delete("q");
     }
@@ -60,30 +63,11 @@ export function StudentsDirectoryCard({
     router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
   }
 
-  const filtered = useMemo(() => {
-    const q = search.trim().toLowerCase();
+  const filtered = students;
+  const pagedStudents = students;
+  const search = searchInput;
 
-    return students.filter((student) => {
-      if (classFilter !== "all") {
-        const inClass = student.classes.some((c) => c.id === classFilter);
-        if (!inClass) return false;
-      }
-
-      if (!q) return true;
-
-      return (
-        student.full_name.toLowerCase().includes(q) ||
-        (student.student_code ?? "").toLowerCase().includes(q)
-      );
-    });
-  }, [students, search, classFilter]);
-
-  const pagedStudents = useMemo(
-    () => paginateItems(filtered, page, STUDENTS_PAGE_SIZE),
-    [filtered, page]
-  );
-
-  if (students.length === 0) {
+  if (totalStudents === 0 && !urlQ && classFilter === "all") {
     return (
       <EmptyState
         icon={<NavIcon name="students" />}
@@ -101,7 +85,10 @@ export function StudentsDirectoryCard({
             label="Search students"
             placeholder="Name or Student ID (S26-001)"
             value={search}
-            onChange={(e) => updateFilterParams(e.target.value, classFilter)}
+            onChange={(e) => {
+              setSearchInput(e.target.value);
+              updateFilterParams(e.target.value, classFilter);
+            }}
           />
 
           <div className="flex flex-col gap-1.5">
@@ -114,7 +101,7 @@ export function StudentsDirectoryCard({
               onChange={(e) => updateFilterParams(search, e.target.value)}
               className="min-h-[44px] w-full rounded-[10px] border border-line bg-white px-3.5 py-2.5 text-base text-ink focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/25"
             >
-              <option value="all">All classes ({students.length})</option>
+              <option value="all">All classes</option>
               {classes.map((cls) => (
                 <option key={cls.id} value={cls.id}>
                   {cls.name} ({cls.academic_year})
@@ -135,7 +122,10 @@ export function StudentsDirectoryCard({
           </p>
           <button
             type="button"
-            onClick={() => updateFilterParams("", "all")}
+            onClick={() => {
+              setSearchInput("");
+              updateFilterParams("", "all");
+            }}
             className="mt-4 inline-flex min-h-[44px] items-center justify-center rounded-[10px] border border-line bg-white px-4 py-2 text-sm font-medium text-ink hover:bg-bg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
           >
             Clear filters
@@ -231,10 +221,9 @@ export function StudentsDirectoryCard({
             ))}
           </ul>
           <Pagination
-            currentPage={page}
-            totalItems={filtered.length}
-            pageSize={STUDENTS_PAGE_SIZE}
-            onPageChange={setPage}
+            currentPage={currentPage}
+            totalItems={totalStudents}
+            pageSize={pageSize}
             itemLabel="students"
           />
         </>

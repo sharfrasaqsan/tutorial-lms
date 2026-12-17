@@ -88,7 +88,7 @@ export function SubmitExamDialog({
               isLoading={isSubmitting}
               onClick={onConfirm}
             >
-              Submit final answers
+              {error ? "Try again" : "Submit final answers"}
             </Button>
           </div>
         </Card>

@@ -1,12 +1,14 @@
 "use client";
 
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Button } from "./Button";
 
 export interface PaginationProps {
   currentPage: number;
   totalItems: number;
   pageSize: number;
-  onPageChange: (page: number) => void;
+  onPageChange?: (page: number) => void;
+  pageParam?: string;
   itemLabel?: string;
 }
 
@@ -26,8 +28,13 @@ export function Pagination({
   totalItems,
   pageSize,
   onPageChange,
+  pageParam = "page",
   itemLabel = "items",
 }: PaginationProps) {
+  const router = useRouter();
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
+
   if (totalItems <= pageSize) {
     return null;
   }
@@ -36,6 +43,22 @@ export function Pagination({
   const safePage = Math.min(Math.max(1, currentPage), totalPages);
   const startItem = (safePage - 1) * pageSize + 1;
   const endItem = Math.min(totalItems, safePage * pageSize);
+
+  function goToPage(nextPage: number) {
+    if (onPageChange) {
+      onPageChange(nextPage);
+      return;
+    }
+
+    const params = new URLSearchParams(searchParams.toString());
+    if (nextPage <= 1) {
+      params.delete(pageParam);
+    } else {
+      params.set(pageParam, String(nextPage));
+    }
+    const qs = params.toString();
+    router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
+  }
 
   return (
     <nav
@@ -55,7 +78,7 @@ export function Pagination({
         <Button
           variant="secondary"
           disabled={safePage <= 1}
-          onClick={() => onPageChange(safePage - 1)}
+          onClick={() => goToPage(safePage - 1)}
         >
           Previous
         </Button>
@@ -68,7 +91,7 @@ export function Pagination({
         <Button
           variant="secondary"
           disabled={safePage >= totalPages}
-          onClick={() => onPageChange(safePage + 1)}
+          onClick={() => goToPage(safePage + 1)}
         >
           Next
         </Button>

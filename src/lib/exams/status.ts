@@ -64,6 +64,11 @@ export interface ExamLockState {
   deleteLockReason: string | null;
 }
 
+/**
+ * Computes UI lock hints for exam forms and buttons.
+ * Note: Database RPCs (`admin_update_exam`, `admin_set_exam_published`,
+ * `admin_delete_exam`) are authoritative and enforce these rules atomically.
+ */
 export function getExamLockState(
   exam: {
     is_published: boolean;

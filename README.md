@@ -19,7 +19,25 @@ Online learning platform for a single tutorial college in Sri Lanka, built with 
 
 ## Database Migrations (`supabase/migrations/`)
 
-Run the SQL files in order inside the **Supabase Dashboard -> SQL Editor** (paste each file and click **Run**):
+### Recommended: Supabase CLI
+
+`supabase/config.toml` is included in the repository. To link your project and push all migrations:
+
+```bash
+npx supabase init          # only if initializing a fresh clone without supabase/config.toml
+npx supabase link --project-ref <your-project-ref>
+npx supabase db push
+```
+
+To check which migrations are applied locally vs. remotely:
+
+```bash
+npx supabase migration list
+```
+
+### Fallback: Supabase Dashboard SQL Editor
+
+Alternatively, run the SQL files in order inside the **Supabase Dashboard -> SQL Editor** (paste each file and click **Run**):
 
 1. `supabase/migrations/20261213000001_schema.sql` — Creates all tables (`profiles`, `classes`, `enrollments`, `notes`, `exams`, `questions`, `question_keys`, `attempts`, `attempt_answers`, `paper_marks`, and `student_code_counters`), enables RLS on every table, adds foreign-key and lookup indexes, revokes `anon` table access, and defines `next_student_code(year)`.
 2. `supabase/migrations/20261213000002_rls_policies.sql` — Creates `is_admin()`, `is_active_student()`, a profile role-escalation guard trigger, and all Row Level Security policies.
@@ -29,6 +47,7 @@ Run the SQL files in order inside the **Supabase Dashboard -> SQL Editor** (past
 6. `supabase/migrations/20261213000006_student_exam_question_counts_rpc.sql` — Creates `get_published_exam_question_counts(uuid[])` (`SECURITY DEFINER`) so enrolled students can read question counts for published exams without direct `SELECT` on `public.questions` or using the service-role key.
 7. `supabase/migrations/20261213000007_perf_indexes.sql` — Adds partial and composite indexes for published exams, recent submissions, paper marks ordering, and latest notes.
 8. `supabase/migrations/20261217000008_exam_lockdown_violations.sql` — Adds `violation_count` on `public.attempts` and the `record_attempt_violation` RPC.
+9. `supabase/migrations/20261217000009_schema_version.sql` — Adds `public.schema_meta` (`schema_version = '9'`) and `public.get_schema_version()` for `/api/health` schema verification.
 
 For end-to-end verification, see [docs/TESTING.md](docs/TESTING.md) and the transactional RLS/RPC proof script at `supabase/tests/rls_and_rpc_security_tests.sql`.
 

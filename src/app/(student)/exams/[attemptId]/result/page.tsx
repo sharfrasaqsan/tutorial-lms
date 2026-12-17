@@ -2,7 +2,7 @@ import { Suspense } from "react";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
-import { Badge, Card, PageHeader, Spinner } from "@/components/ui";
+import { Badge, Card, PageHeader, RichMathText, Spinner } from "@/components/ui";
 import { requireStudent } from "@/lib/auth/session";
 import { COLLEGE_NAME } from "@/lib/constants";
 import { buildShuffledOptions } from "@/lib/exams/option-shuffle";
@@ -108,6 +108,10 @@ async function AttemptResultContent({
                 option_b: row.option_b,
                 option_c: row.option_c,
                 option_d: row.option_d,
+                option_a_image_url: row.option_a_image_url,
+                option_b_image_url: row.option_b_image_url,
+                option_c_image_url: row.option_c_image_url,
+                option_d_image_url: row.option_d_image_url,
               }
             );
 
@@ -132,9 +136,17 @@ async function AttemptResultContent({
                   )}
                 </div>
 
-                <p className="whitespace-pre-wrap text-base font-medium text-ink">
-                  {row.question_text}
-                </p>
+                <div className="whitespace-pre-wrap text-base font-medium text-ink">
+                  <RichMathText text={row.question_text} />
+                </div>
+                {row.question_image_url ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img
+                    src={row.question_image_url}
+                    alt={`Question ${row.display_order} figure`}
+                    className="max-h-60 w-auto rounded-lg border border-line object-contain bg-bg"
+                  />
+                ) : null}
 
                 <div className="grid gap-2 sm:grid-cols-2">
                   {shuffledOptions.map((opt) => {
@@ -166,7 +178,17 @@ async function AttemptResultContent({
                         >
                           {opt.displayLetter}
                         </span>
-                        <span className="pt-0.5">{opt.text}</span>
+                        <span className="flex flex-col gap-2 pt-0.5">
+                          <RichMathText text={opt.text} />
+                          {opt.imageUrl ? (
+                            // eslint-disable-next-line @next/next/no-img-element
+                            <img
+                              src={opt.imageUrl}
+                              alt={`Option ${opt.displayLetter} figure`}
+                              className="max-h-32 w-auto rounded border border-line object-contain bg-white"
+                            />
+                          ) : null}
+                        </span>
                       </div>
                     );
                   })}

@@ -11,6 +11,6 @@ export const config = {
      * Match all request paths except Next.js internals, static assets,
      * robots.txt, and the public healthcheck endpoint.
      */
-    "/((?!_next/static|_next/image|favicon.ico|robots\\.txt|api/health|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico)$).*)",
+    "/((?!_next/static|_next/image|favicon.ico|robots\\.txt|manifest\\.webmanifest|sw\\.js|offline|api/health|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico)$).*)",
   ],
 };

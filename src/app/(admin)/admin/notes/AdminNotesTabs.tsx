@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { NavIcon } from "@/components/layout/NavIcons";
-import { Button, EmptyState } from "@/components/ui";
+import { Button, Card, EmptyState, Pagination } from "@/components/ui";
 import { cn } from "@/lib/utils/cn";
 import type { AdminNoteItem } from "./AdminNoteRow";
 import { AdminNotesGroupCard } from "./AdminNotesGroupCard";
@@ -20,11 +20,15 @@ export function AdminNotesTabs({
   classes,
   classGroups,
   totalNotesCount,
+  currentPage,
+  pageSize,
 }: {
   initialTab: AdminNotesTab;
   classes: NoteClassOption[];
   classGroups: AdminNotesGroup[];
   totalNotesCount: number;
+  currentPage: number;
+  pageSize: number;
 }) {
   const [activeTab, setActiveTab] = useState<AdminNotesTab>(initialTab);
 
@@ -112,6 +116,16 @@ export function AdminNotesTabs({
                   notes={notes}
                 />
               ))}
+              {totalNotesCount > pageSize ? (
+                <Card className="overflow-hidden p-0">
+                  <Pagination
+                    currentPage={currentPage}
+                    totalItems={totalNotesCount}
+                    pageSize={pageSize}
+                    itemLabel="notes"
+                  />
+                </Card>
+              ) : null}
             </div>
           )}
         </div>

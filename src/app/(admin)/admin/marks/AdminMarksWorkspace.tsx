@@ -20,6 +20,9 @@ export function AdminMarksWorkspace({
   onlineStats,
   classesWithStudents,
   paperGroups,
+  paperTotalCount,
+  paperPage,
+  paperPageSize,
   defaultDate,
 }: {
   activeTab: "online" | "paper";
@@ -29,6 +32,9 @@ export function AdminMarksWorkspace({
   onlineStats: OnlineExamSummaryStats | null;
   classesWithStudents: PaperClassWithStudents[];
   paperGroups: PaperExamGroup[];
+  paperTotalCount: number;
+  paperPage: number;
+  paperPageSize: number;
   defaultDate: string;
 }) {
   const router = useRouter();
@@ -95,6 +101,9 @@ export function AdminMarksWorkspace({
         <PaperMarksSection
           classesWithStudents={classesWithStudents}
           paperGroups={paperGroups}
+          paperTotalCount={paperTotalCount}
+          paperPage={paperPage}
+          paperPageSize={paperPageSize}
           defaultDate={defaultDate}
         />
       )}

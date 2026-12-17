@@ -1,12 +1,13 @@
 import "server-only";
 import { connection } from "next/server";
+import { logError } from "@/lib/log";
 import { createClient } from "@/lib/supabase/server";
 import {
   formatColomboDate,
   formatColomboDateTime,
   formatDateOnly,
 } from "@/lib/utils/datetime";
-import { formatFileSize } from "@/lib/utils/format";
+import { formatFileSize, formatPercent } from "@/lib/utils/format";
 
 export interface StudentClassRef {
   id: string;
@@ -36,7 +37,8 @@ export interface StudentMarkListItem {
   dateLabel: string;
   shortDateLabel: string;
   sortDateMs: number;
-  percentage: number;
+  isAbsent: boolean;
+  percentage: number | null;
   percentageLabel: string;
   detailLabel: string;
   attemptId: string | null;
@@ -67,11 +69,16 @@ interface RawSubmittedOrActiveAttempt {
 
 interface RawPaperMarkRow {
   id: string;
-  class_id: string;
-  title: string;
-  exam_date: string;
-  marks: number | string;
-  classes: { id: string; name: string; academic_year: number } | null;
+  status: "present" | "absent";
+  marks: number | string | null;
+  paper_exams: {
+    id: string;
+    class_id: string;
+    title: string;
+    exam_date: string;
+    max_marks: number | string;
+    classes: { id: string; name: string; academic_year: number } | null;
+  } | null;
 }
 
 function buildCombinedMarksList(
@@ -97,6 +104,7 @@ function buildCombinedMarksList(
       dateLabel: formatColomboDateTime(a.submitted_at),
       shortDateLabel: formatColomboDate(a.submitted_at),
       sortDateMs: new Date(a.submitted_at).getTime(),
+      isAbsent: false,
       percentage: pct,
       percentageLabel: pct.toFixed(1),
       detailLabel: `${correct} / ${total} correct`,
@@ -105,68 +113,38 @@ function buildCombinedMarksList(
   }
 
   for (const p of rawPapers) {
-    const numericMark = Math.round(Number(p.marks) * 10) / 10;
-    const formattedDate = formatDateOnly(p.exam_date);
+    if (!p.paper_exams) continue;
+    const isAbsent = p.status === "absent" || p.marks === null;
+    const maxMarks = Number(p.paper_exams.max_marks) || 100;
+    const numericMark = isAbsent ? null : Number(p.marks);
+    const pct =
+      numericMark !== null && maxMarks > 0
+        ? Math.round(((numericMark / maxMarks) * 100) * 10) / 10
+        : null;
+    const formattedDate = formatDateOnly(p.paper_exams.exam_date);
 
     marks.push({
       id: `paper-${p.id}`,
       type: "Paper",
-      title: p.title,
-      classId: p.class_id,
-      className: p.classes?.name ?? "Class",
-      academicYear: p.classes?.academic_year ?? 0,
+      title: p.paper_exams.title,
+      classId: p.paper_exams.class_id,
+      className: p.paper_exams.classes?.name ?? "Class",
+      academicYear: p.paper_exams.classes?.academic_year ?? 0,
       dateLabel: formattedDate,
       shortDateLabel: formattedDate,
-      sortDateMs: new Date(`${p.exam_date}T12:00:00+05:30`).getTime(),
-      percentage: numericMark,
-      percentageLabel: numericMark.toFixed(1),
-      detailLabel: `${numericMark.toFixed(1)} / 100`,
+      sortDateMs: new Date(`${p.paper_exams.exam_date}T12:00:00+05:30`).getTime(),
+      isAbsent,
+      percentage: pct,
+      percentageLabel:
+        numericMark !== null ? formatPercent(numericMark, maxMarks) : "Absent",
+      detailLabel:
+        numericMark !== null ? `${numericMark} / ${maxMarks}` : "Absent",
       attemptId: null,
     });
   }
 
   marks.sort((a, b) => b.sortDateMs - a.sortDateMs);
   return marks;
-}
-
-async function finalizeAndRefreshAttemptsIfExpired(
-  supabase: Awaited<ReturnType<typeof createClient>>,
-  rawAttempts: RawSubmittedOrActiveAttempt[],
-  nowMs: number
-): Promise<RawSubmittedOrActiveAttempt[]> {
-  const expiredExamIds = Array.from(
-    new Set(
-      rawAttempts
-        .filter(
-          (a) =>
-            a.submitted_at === null &&
-            new Date(a.deadline_at).getTime() <= nowMs
-        )
-        .map((a) => a.exam_id)
-    )
-  );
-
-  if (expiredExamIds.length === 0) {
-    return rawAttempts;
-  }
-
-  await Promise.all(
-    expiredExamIds.map((examId) =>
-      supabase.rpc("finalize_expired_attempts", { p_exam_id: examId })
-    )
-  );
-
-  const refreshed = await supabase
-    .from("attempts")
-    .select(
-      "id, exam_id, deadline_at, submitted_at, correct_count, total_questions, exams(id, class_id, title, classes(id, name, academic_year))"
-    );
-
-  if (!refreshed.error && refreshed.data) {
-    return refreshed.data as unknown as RawSubmittedOrActiveAttempt[];
-  }
-
-  return rawAttempts;
 }
 
 /**
@@ -186,28 +164,34 @@ export async function fetchStudentMarksAndClasses(): Promise<{
       .from("classes")
       .select("id, name, academic_year")
       .order("academic_year", { ascending: false })
-      .order("name", { ascending: true }),
+      .order("name", { ascending: true })
+      .limit(100),
     supabase
       .from("attempts")
       .select(
         "id, exam_id, deadline_at, submitted_at, correct_count, total_questions, exams(id, class_id, title, classes(id, name, academic_year))"
-      ),
+      )
+      .order("submitted_at", { ascending: false })
+      .limit(200),
     supabase
       .from("paper_marks")
       .select(
-        "id, class_id, title, exam_date, marks, classes(id, name, academic_year)"
-      ),
+        "id, status, marks, paper_exams(id, class_id, title, exam_date, max_marks, classes(id, name, academic_year))"
+      )
+      .order("created_at", { ascending: false })
+      .limit(200),
   ]);
 
   if (classesRes.error || attemptsRes.error || paperRes.error) {
+    await logError(
+      "student.dashboard.marks",
+      classesRes.error ?? attemptsRes.error ?? paperRes.error
+    );
     throw new Error("Failed to load student marks.");
   }
 
-  const rawAttempts = await finalizeAndRefreshAttemptsIfExpired(
-    supabase,
-    (attemptsRes.data ?? []) as unknown as RawSubmittedOrActiveAttempt[],
-    Date.now()
-  );
+  const rawAttempts = (attemptsRes.data ??
+    []) as unknown as RawSubmittedOrActiveAttempt[];
 
   const classes: StudentClassRef[] = (classesRes.data ?? []).map((c) => ({
     id: c.id,
@@ -224,7 +208,8 @@ export async function fetchStudentMarksAndClasses(): Promise<{
 }
 
 /**
- * Single parallel batch for /home (no duplicate attempts query).
+ * Bounded home dashboard summary via `get_student_home_summary()` RPC
+ * (returns only nextExam, latest 3 marks, and latest 3 notes).
  */
 export async function fetchStudentHomeData(): Promise<{
   nextExam: StudentNextExamItem | null;
@@ -234,162 +219,152 @@ export async function fetchStudentHomeData(): Promise<{
   await connection();
   const supabase = await createClient();
 
-  const [examsRes, attemptsRes, paperRes, notesRes] = await Promise.all([
-    supabase
-      .from("exams")
-      .select(
-        "id, title, opens_at, closes_at, duration_minutes, classes(name, academic_year)"
-      )
-      .eq("is_published", true)
-      .order("opens_at", { ascending: true }),
-    supabase
-      .from("attempts")
-      .select(
-        "id, exam_id, deadline_at, submitted_at, correct_count, total_questions, exams(id, class_id, title, classes(id, name, academic_year))"
-      ),
-    supabase
-      .from("paper_marks")
-      .select(
-        "id, class_id, title, exam_date, marks, classes(id, name, academic_year)"
-      )
-      .order("exam_date", { ascending: false })
-      .limit(3),
-    // Exclude file_path so storage paths are never sent to the browser
-    supabase
-      .from("notes")
-      .select("id, title, file_size, created_at, classes(name)")
-      .order("created_at", { ascending: false })
-      .limit(3),
-  ]);
-
-  if (
-    examsRes.error ||
-    attemptsRes.error ||
-    paperRes.error ||
-    notesRes.error
-  ) {
+  const { data, error } = await supabase.rpc("get_student_home_summary");
+  if (error || !data) {
+    if (error) {
+      await logError("student.dashboard.homeSummary", error);
+    }
     throw new Error("Failed to load student home dashboard.");
   }
 
-  const nowMs = Date.now();
-  const rawAttempts = await finalizeAndRefreshAttemptsIfExpired(
-    supabase,
-    (attemptsRes.data ?? []) as unknown as RawSubmittedOrActiveAttempt[],
-    nowMs
+  const payload = data as {
+    nextExam?: {
+      examId: string;
+      title: string;
+      className: string;
+      academicYear: number;
+      opensAt: string;
+      closesAt: string;
+      durationMinutes: number;
+      actionKind: "continue" | "start" | "upcoming";
+      attemptId: string | null;
+    } | null;
+    latestMarks?: Array<{
+      id: string;
+      type: "Online" | "Paper";
+      title: string;
+      classId: string;
+      className: string;
+      academicYear: number;
+      sortTs: string;
+      isAbsent: boolean;
+      percentage: number | null;
+      detailLabel: string;
+      attemptId: string | null;
+      examDate: string | null;
+    }>;
+    recentNotes?: Array<{
+      id: string;
+      title: string;
+      className: string;
+      fileSize: number;
+      createdAt: string;
+    }>;
+  };
+
+  const nextExam: StudentNextExamItem | null = payload.nextExam
+    ? {
+        examId: payload.nextExam.examId,
+        title: payload.nextExam.title,
+        className: payload.nextExam.className,
+        academicYear: payload.nextExam.academicYear,
+        opensLabel: formatColomboDateTime(payload.nextExam.opensAt),
+        closesLabel: formatColomboDateTime(payload.nextExam.closesAt),
+        durationMinutes: payload.nextExam.durationMinutes,
+        actionKind: payload.nextExam.actionKind,
+        attemptId: payload.nextExam.attemptId,
+      }
+    : null;
+
+  const latestMarks: StudentMarkListItem[] = (payload.latestMarks ?? []).map(
+    (m) => {
+      const dateLabel =
+        m.type === "Paper" && m.examDate
+          ? formatDateOnly(m.examDate)
+          : formatColomboDateTime(m.sortTs);
+      const shortDateLabel =
+        m.type === "Paper" && m.examDate
+          ? formatDateOnly(m.examDate)
+          : formatColomboDate(m.sortTs);
+
+      return {
+        id: m.id,
+        type: m.type,
+        title: m.title,
+        classId: m.classId,
+        className: m.className,
+        academicYear: m.academicYear,
+        dateLabel,
+        shortDateLabel,
+        sortDateMs: new Date(m.sortTs).getTime(),
+        isAbsent: Boolean(m.isAbsent),
+        percentage: m.percentage,
+        percentageLabel:
+          m.isAbsent || m.percentage === null
+            ? "Absent"
+            : Number(m.percentage).toFixed(1),
+        detailLabel: m.detailLabel,
+        attemptId: m.attemptId,
+      };
+    }
   );
 
-  const attemptByExam = new Map<string, RawSubmittedOrActiveAttempt>();
-  for (const a of rawAttempts) {
-    attemptByExam.set(a.exam_id, a);
-  }
-
-  const rawExams = (examsRes.data ?? []) as unknown as Array<{
-    id: string;
-    title: string;
-    opens_at: string;
-    closes_at: string;
-    duration_minutes: number;
-    classes: { name: string; academic_year: number } | null;
-  }>;
-
-  const candidates: Array<{
-    item: StudentNextExamItem;
-    priority: number;
-    sortMs: number;
-  }> = [];
-
-  for (const exam of rawExams) {
-    const opensMs = new Date(exam.opens_at).getTime();
-    const closesMs = new Date(exam.closes_at).getTime();
-    const attempt = attemptByExam.get(exam.id) ?? null;
-
-    if (attempt) {
-      const isInProgress =
-        attempt.submitted_at === null &&
-        nowMs < new Date(attempt.deadline_at).getTime();
-
-      if (isInProgress) {
-        candidates.push({
-          priority: 0,
-          sortMs: new Date(attempt.deadline_at).getTime(),
-          item: {
-            examId: exam.id,
-            title: exam.title,
-            className: exam.classes?.name ?? "Class",
-            academicYear: exam.classes?.academic_year ?? 0,
-            opensLabel: formatColomboDateTime(exam.opens_at),
-            closesLabel: formatColomboDateTime(exam.closes_at),
-            durationMinutes: exam.duration_minutes,
-            actionKind: "continue",
-            attemptId: attempt.id,
-          },
-        });
-      }
-      continue;
-    }
-
-    if (nowMs >= opensMs && nowMs < closesMs) {
-      candidates.push({
-        priority: 1,
-        sortMs: closesMs,
-        item: {
-          examId: exam.id,
-          title: exam.title,
-          className: exam.classes?.name ?? "Class",
-          academicYear: exam.classes?.academic_year ?? 0,
-          opensLabel: formatColomboDateTime(exam.opens_at),
-          closesLabel: formatColomboDateTime(exam.closes_at),
-          durationMinutes: exam.duration_minutes,
-          actionKind: "start",
-          attemptId: null,
-        },
-      });
-    } else if (nowMs < opensMs) {
-      candidates.push({
-        priority: 2,
-        sortMs: opensMs,
-        item: {
-          examId: exam.id,
-          title: exam.title,
-          className: exam.classes?.name ?? "Class",
-          academicYear: exam.classes?.academic_year ?? 0,
-          opensLabel: formatColomboDateTime(exam.opens_at),
-          closesLabel: formatColomboDateTime(exam.closes_at),
-          durationMinutes: exam.duration_minutes,
-          actionKind: "upcoming",
-          attemptId: null,
-        },
-      });
-    }
-  }
-
-  candidates.sort((a, b) => a.priority - b.priority || a.sortMs - b.sortMs);
-  const nextExam = candidates[0]?.item ?? null;
-
-  const latestMarks = buildCombinedMarksList(
-    rawAttempts,
-    (paperRes.data ?? []) as unknown as RawPaperMarkRow[]
-  ).slice(0, 3);
-
-  const rawNotes = (notesRes.data ?? []) as unknown as Array<{
-    id: string;
-    title: string;
-    file_size: number;
-    created_at: string;
-    classes: { name: string } | null;
-  }>;
-
-  const recentNotes: StudentRecentNoteItem[] = rawNotes.map((n) => ({
-    id: n.id,
-    title: n.title,
-    className: n.classes?.name ?? "Class",
-    fileSizeLabel: formatFileSize(n.file_size),
-    uploadedDateLabel: formatColomboDate(n.created_at),
-  }));
+  const recentNotes: StudentRecentNoteItem[] = (payload.recentNotes ?? []).map(
+    (n) => ({
+      id: n.id,
+      title: n.title,
+      className: n.className,
+      fileSizeLabel: formatFileSize(n.fileSize),
+      uploadedDateLabel: formatColomboDate(n.createdAt),
+    })
+  );
 
   return {
     nextExam,
     latestMarks,
     recentNotes,
   };
+}
+
+
+export interface StudentTrendComparisonItem {
+  examId: string;
+  title: string;
+  classId: string;
+  className: string;
+  shortDateLabel: string;
+  studentPercent: number;
+  classAvgPercent: number;
+}
+
+export async function fetchStudentMarksTrend(): Promise<
+  StudentTrendComparisonItem[]
+> {
+  const supabase = await createClient();
+  const { data, error } = await supabase.rpc("get_student_marks_trend");
+
+  if (error) {
+    await logError("student.marks.trend", error);
+    return [];
+  }
+
+  return (
+    (data ?? []) as Array<{
+      exam_id: string;
+      title: string;
+      class_id: string;
+      class_name: string;
+      submitted_at: string;
+      student_percent: number | string;
+      class_avg_percent: number | string;
+    }>
+  ).map((row) => ({
+    examId: row.exam_id,
+    title: row.title,
+    classId: row.class_id,
+    className: row.class_name,
+    shortDateLabel: formatColomboDate(row.submitted_at),
+    studentPercent: Number(row.student_percent),
+    classAvgPercent: Number(row.class_avg_percent),
+  }));
 }

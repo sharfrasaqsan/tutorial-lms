@@ -1,5 +1,7 @@
 import "server-only";
+import { parseDbError } from "@/lib/errors/db-errors";
 import type { McqOption } from "@/lib/exams/status";
+import { logError } from "@/lib/log";
 import { createClient } from "@/lib/supabase/server";
 import { formatColomboDateTime } from "@/lib/utils/datetime";
 
@@ -64,6 +66,11 @@ async function countQuestionsForExamIds(
   );
 
   if (error || !data) {
+    if (error) {
+      await logError("student.exams.questionCounts", error, {
+        examCount: examIds.length,
+      });
+    }
     return counts;
   }
 
@@ -89,50 +96,28 @@ export async function fetchStudentExamsSections(): Promise<{
         "id, class_id, title, opens_at, closes_at, duration_minutes, classes(id, name, academic_year)"
       )
       .eq("is_published", true)
-      .order("opens_at", { ascending: true }),
+      .order("opens_at", { ascending: false })
+      .limit(100),
     supabase
       .from("attempts")
       .select(
         "id, exam_id, started_at, deadline_at, submitted_at, correct_count, total_questions, shuffle_seed"
-      ),
+      )
+      .order("started_at", { ascending: false })
+      .limit(100),
   ]);
 
   if (examsRes.error || attemptsRes.error) {
+    await logError(
+      "student.exams.sections",
+      examsRes.error ?? attemptsRes.error
+    );
     throw new Error("Failed to load scheduled exams.");
   }
 
   const rawExams = (examsRes.data ?? []) as unknown as RawPublishedExamRow[];
-  let rawAttempts = (attemptsRes.data ?? []) as RawAttemptRow[];
+  const rawAttempts = (attemptsRes.data ?? []) as RawAttemptRow[];
   const nowMs = Date.now();
-
-  // Lazily finalize any unsubmitted attempt whose deadline_at has already passed
-  const expiredExamIds = Array.from(
-    new Set(
-      rawAttempts
-        .filter(
-          (a) =>
-            a.submitted_at === null &&
-            new Date(a.deadline_at).getTime() <= nowMs
-        )
-        .map((a) => a.exam_id)
-    )
-  );
-
-  if (expiredExamIds.length > 0) {
-    await Promise.all(
-      expiredExamIds.map((examId) =>
-        supabase.rpc("finalize_expired_attempts", { p_exam_id: examId })
-      )
-    );
-    const refreshed = await supabase
-      .from("attempts")
-      .select(
-        "id, exam_id, started_at, deadline_at, submitted_at, correct_count, total_questions, shuffle_seed"
-      );
-    if (!refreshed.error && refreshed.data) {
-      rawAttempts = refreshed.data as RawAttemptRow[];
-    }
-  }
 
   const questionCounts = await countQuestionsForExamIds(
     supabase,
@@ -261,6 +246,7 @@ export async function fetchExamStartConfirmationData(examId: string): Promise<
   ]);
 
   if (examRes.error) {
+    await logError("student.exams.startInfo", examRes.error, { examId });
     throw new Error("Failed to load exam confirmation details.");
   }
 
@@ -322,6 +308,46 @@ export async function fetchExamStartConfirmationData(examId: string): Promise<
   };
 }
 
+async function signQuestionMediaMap(
+  supabase: Awaited<ReturnType<typeof createClient>>,
+  rows: ReadonlyArray<{
+    question_image_path?: string | null;
+    option_a_image_path?: string | null;
+    option_b_image_path?: string | null;
+    option_c_image_path?: string | null;
+    option_d_image_path?: string | null;
+  }>,
+  expiresInSeconds: number
+): Promise<Map<string, string>> {
+  const paths = Array.from(
+    new Set(
+      rows
+        .flatMap((r) => [
+          r.question_image_path ?? null,
+          r.option_a_image_path ?? null,
+          r.option_b_image_path ?? null,
+          r.option_c_image_path ?? null,
+          r.option_d_image_path ?? null,
+        ])
+        .filter((p): p is string => typeof p === "string" && p.length > 0)
+    )
+  );
+
+  const map = new Map<string, string>();
+  if (paths.length === 0) return map;
+
+  const { data } = await supabase.storage
+    .from("question-media")
+    .createSignedUrls(paths, expiresInSeconds);
+
+  for (const item of data ?? []) {
+    if (item.path && item.signedUrl) {
+      map.set(item.path, item.signedUrl);
+    }
+  }
+  return map;
+}
+
 export interface LiveExamQuestionPayload {
   display_order: number;
   question_id: string;
@@ -330,6 +356,11 @@ export interface LiveExamQuestionPayload {
   option_b: string;
   option_c: string;
   option_d: string;
+  question_image_url: string | null;
+  option_a_image_url: string | null;
+  option_b_image_url: string | null;
+  option_c_image_url: string | null;
+  option_d_image_url: string | null;
   selected_option: McqOption | null;
 }
 
@@ -371,6 +402,7 @@ export async function fetchLiveAttemptSessionData(attemptId: string): Promise<
     }>();
 
   if (attemptError) {
+    await logError("student.exams.liveAttempt", attemptError, { attemptId });
     throw new Error("Failed to load exam attempt.");
   }
 
@@ -397,13 +429,15 @@ export async function fetchLiveAttemptSessionData(attemptId: string): Promise<
   const serverNowMs = Date.now();
 
   if (rpcError) {
+    const parsed = parseDbError(rpcError);
     if (
-      rpcError.message.includes("submitted") ||
-      rpcError.message.includes("expired")
+      parsed.code === "ATTEMPT_SUBMITTED" ||
+      parsed.code === "ATTEMPT_EXPIRED"
     ) {
       await supabase.rpc("submit_attempt", { p_attempt_id: attemptId });
       return { kind: "redirect_result" };
     }
+    await logError("student.exams.getAttemptQuestions", rpcError, { attemptId });
     throw new Error("Failed to load exam questions.");
   }
 
@@ -417,7 +451,21 @@ export async function fetchLiveAttemptSessionData(attemptId: string): Promise<
     option_d: string;
     selected_option: string | null;
     deadline_at: string;
+    question_image_path: string | null;
+    option_a_image_path: string | null;
+    option_b_image_path: string | null;
+    option_c_image_path: string | null;
+    option_d_image_path: string | null;
   }>;
+
+  const authoritativeDeadline =
+    rawList[0]?.deadline_at ?? attempt.deadline_at;
+  const remainingSec = Math.max(
+    300,
+    Math.ceil((new Date(authoritativeDeadline).getTime() - serverNowMs) / 1000) +
+      120
+  );
+  const signedMap = await signQuestionMediaMap(supabase, rawList, remainingSec);
 
   const questions: LiveExamQuestionPayload[] = rawList.map((row) => ({
     display_order: row.display_order,
@@ -427,6 +475,21 @@ export async function fetchLiveAttemptSessionData(attemptId: string): Promise<
     option_b: row.option_b,
     option_c: row.option_c,
     option_d: row.option_d,
+    question_image_url: row.question_image_path
+      ? (signedMap.get(row.question_image_path) ?? null)
+      : null,
+    option_a_image_url: row.option_a_image_path
+      ? (signedMap.get(row.option_a_image_path) ?? null)
+      : null,
+    option_b_image_url: row.option_b_image_path
+      ? (signedMap.get(row.option_b_image_path) ?? null)
+      : null,
+    option_c_image_url: row.option_c_image_path
+      ? (signedMap.get(row.option_c_image_path) ?? null)
+      : null,
+    option_d_image_url: row.option_d_image_path
+      ? (signedMap.get(row.option_d_image_path) ?? null)
+      : null,
     selected_option:
       row.selected_option === "A" ||
       row.selected_option === "B" ||
@@ -435,9 +498,6 @@ export async function fetchLiveAttemptSessionData(attemptId: string): Promise<
         ? row.selected_option
         : null,
   }));
-
-  const authoritativeDeadline =
-    rawList[0]?.deadline_at ?? attempt.deadline_at;
 
   return {
     kind: "active",
@@ -461,6 +521,11 @@ export interface AttemptReviewRow {
   option_b: string;
   option_c: string;
   option_d: string;
+  question_image_url: string | null;
+  option_a_image_url: string | null;
+  option_b_image_url: string | null;
+  option_c_image_url: string | null;
+  option_d_image_url: string | null;
   selected_option: McqOption | null;
   correct_option: McqOption;
   is_correct: boolean;
@@ -513,6 +578,9 @@ export async function fetchAttemptResultPageData(attemptId: string): Promise<
   const initialRes = await fetchAttempt();
 
   if (initialRes.error) {
+    await logError("student.exams.result.initial", initialRes.error, {
+      attemptId,
+    });
     throw new Error("Failed to load exam result.");
   }
 
@@ -534,6 +602,11 @@ export async function fetchAttemptResultPageData(attemptId: string): Promise<
     });
     const refreshed = await fetchAttempt();
     if (refreshed.error || !refreshed.data) {
+      if (refreshed.error) {
+        await logError("student.exams.result.finalizeRefresh", refreshed.error, {
+          attemptId,
+        });
+      }
       throw new Error("Failed to finalize expired exam attempt.");
     }
     attempt = refreshed.data;
@@ -558,10 +631,11 @@ export async function fetchAttemptResultPageData(attemptId: string): Promise<
     );
 
     if (reviewError) {
+      await logError("student.exams.result.review", reviewError, { attemptId });
       throw new Error("Failed to load exam answer review.");
     }
 
-    reviewRows = ((reviewData ?? []) as Array<{
+    const rawReview = (reviewData ?? []) as Array<{
       display_order: number;
       question_position: number;
       question_id: string;
@@ -573,7 +647,16 @@ export async function fetchAttemptResultPageData(attemptId: string): Promise<
       selected_option: string | null;
       correct_option: string;
       is_correct: boolean;
-    }>).map((r) => ({
+      question_image_path: string | null;
+      option_a_image_path: string | null;
+      option_b_image_path: string | null;
+      option_c_image_path: string | null;
+      option_d_image_path: string | null;
+    }>;
+
+    const reviewSignedMap = await signQuestionMediaMap(supabase, rawReview, 300);
+
+    reviewRows = rawReview.map((r) => ({
       display_order: r.display_order,
       question_position: r.question_position,
       question_id: r.question_id,
@@ -582,6 +665,21 @@ export async function fetchAttemptResultPageData(attemptId: string): Promise<
       option_b: r.option_b,
       option_c: r.option_c,
       option_d: r.option_d,
+      question_image_url: r.question_image_path
+        ? (reviewSignedMap.get(r.question_image_path) ?? null)
+        : null,
+      option_a_image_url: r.option_a_image_path
+        ? (reviewSignedMap.get(r.option_a_image_path) ?? null)
+        : null,
+      option_b_image_url: r.option_b_image_path
+        ? (reviewSignedMap.get(r.option_b_image_path) ?? null)
+        : null,
+      option_c_image_url: r.option_c_image_path
+        ? (reviewSignedMap.get(r.option_c_image_path) ?? null)
+        : null,
+      option_d_image_url: r.option_d_image_path
+        ? (reviewSignedMap.get(r.option_d_image_path) ?? null)
+        : null,
       selected_option:
         r.selected_option === "A" ||
         r.selected_option === "B" ||

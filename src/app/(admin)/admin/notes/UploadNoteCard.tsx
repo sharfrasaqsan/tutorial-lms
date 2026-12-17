@@ -1,12 +1,11 @@
 "use client";
 
 import {
-  useActionState,
-  useEffect,
   useId,
   useRef,
   useState,
   useSyncExternalStore,
+  useTransition,
 } from "react";
 import Link from "next/link";
 import {
@@ -17,9 +16,10 @@ import {
   useToast,
 } from "@/components/ui";
 import {
-  uploadNoteAction,
-  type NoteActionResult,
+  createNoteUploadAction,
+  finalizeNoteUploadAction,
 } from "@/lib/notes/actions";
+import { createClient } from "@/lib/supabase/client";
 import { formatFileSize } from "@/lib/utils/format";
 
 const MAX_BYTES = 10 * 1024 * 1024;
@@ -30,11 +30,6 @@ export interface NoteClassOption {
   academic_year: number;
 }
 
-const initialState: NoteActionResult = {
-  ok: false,
-  error: null,
-};
-
 const emptySubscribe = () => () => {};
 
 export function UploadNoteCard({ classes }: { classes: NoteClassOption[] }) {
@@ -44,32 +39,26 @@ export function UploadNoteCard({ classes }: { classes: NoteClassOption[] }) {
     () => window.location.origin,
     () => ""
   );
-  const [state, formAction, isPending] = useActionState(
-    uploadNoteAction,
-    initialState
-  );
-  const [clientError, setClientError] = useState<string | null>(null);
-  const [selectedFileInfo, setSelectedFileInfo] = useState<string | null>(null);
-  const [copiedUploadedLink, setCopiedUploadedLink] = useState(false);
+  const [classId, setClassId] = useState(classes[0]?.id ?? "");
   const [title, setTitle] = useState("");
+  const [selectedFileInfo, setSelectedFileInfo] = useState<string | null>(null);
+  const [uploadStageLabel, setUploadStageLabel] = useState<string>(
+    "Uploading PDF note..."
+  );
+  const [error, setError] = useState<string | null>(null);
+  const [successMessage, setSuccessMessage] = useState<string | null>(null);
+  const [uploadedNoteId, setUploadedNoteId] = useState<string | null>(null);
+  const [copiedUploadedLink, setCopiedUploadedLink] = useState(false);
+  const [isPending, startTransition] = useTransition();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const classSelectId = useId();
   const fileInputId = useId();
 
-  useEffect(() => {
-    if (state.ok) {
-      // eslint-disable-next-line react-hooks/set-state-in-effect
-      setTitle("");
-      setSelectedFileInfo(null);
-      setClientError(null);
-      if (fileInputRef.current) {
-        fileInputRef.current.value = "";
-      }
-    }
-  }, [state]);
-
   function handleFileChange(event: React.ChangeEvent<HTMLInputElement>) {
-    setClientError(null);
+    setError(null);
+    setSuccessMessage(null);
+    setUploadedNoteId(null);
+
     const file = event.target.files?.[0];
     if (!file) {
       setSelectedFileInfo(null);
@@ -81,14 +70,14 @@ export function UploadNoteCard({ classes }: { classes: NoteClassOption[] }) {
       file.name.toLowerCase().endsWith(".pdf");
 
     if (!isPdf) {
-      setClientError("Only PDF files (.pdf) are accepted.");
+      setError("Only PDF files (.pdf) are accepted.");
       setSelectedFileInfo(null);
       event.target.value = "";
       return;
     }
 
     if (file.size > MAX_BYTES) {
-      setClientError(
+      setError(
         `PDF file cannot exceed 10 MB (selected file is ${formatFileSize(file.size)}).`
       );
       setSelectedFileInfo(null);
@@ -99,12 +88,100 @@ export function UploadNoteCard({ classes }: { classes: NoteClassOption[] }) {
     setSelectedFileInfo(`${file.name} (${formatFileSize(file.size)})`);
   }
 
+  function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setError(null);
+    setSuccessMessage(null);
+    setUploadedNoteId(null);
+
+    const file = fileInputRef.current?.files?.[0];
+    const trimmedTitle = title.trim();
+
+    if (!classId) {
+      setError("Select a class for this note.");
+      return;
+    }
+    if (trimmedTitle.length < 2) {
+      setError("Title must be at least 2 characters.");
+      return;
+    }
+    if (!file) {
+      setError("Choose a PDF file to upload.");
+      return;
+    }
+    if (file.size > MAX_BYTES) {
+      setError("PDF file cannot exceed 10 MB.");
+      return;
+    }
+
+    startTransition(async () => {
+      setUploadStageLabel("Preparing upload...");
+      const prep = await createNoteUploadAction(
+        classId,
+        trimmedTitle,
+        file.name,
+        file.size
+      );
+
+      if (!prep.ok || !prep.objectKey || !prep.path || !prep.token) {
+        setError(prep.error ?? "Could not start PDF upload.");
+        return;
+      }
+
+      setUploadStageLabel("Uploading PDF directly to storage...");
+      const supabase = createClient();
+      const { error: uploadError } = await supabase.storage
+        .from("notes")
+        .uploadToSignedUrl(prep.path, prep.token, file, {
+          contentType: "application/pdf",
+        });
+
+      if (uploadError) {
+        setError("Could not upload PDF to storage. Please try again.");
+        return;
+      }
+
+      setUploadStageLabel("Verifying PDF & saving record...");
+      const finalized = await finalizeNoteUploadAction(
+        prep.objectKey,
+        classId,
+        trimmedTitle
+      );
+
+      if (!finalized.ok) {
+        setError(finalized.error ?? "Could not finalize PDF upload.");
+        return;
+      }
+
+      setSuccessMessage(finalized.message ?? `Uploaded "${trimmedTitle}".`);
+      setUploadedNoteId(finalized.noteId ?? null);
+      setTitle("");
+      setSelectedFileInfo(null);
+      if (fileInputRef.current) {
+        fileInputRef.current.value = "";
+      }
+    });
+  }
+
+  async function handleCopyUploadedLink() {
+    if (!uploadedNoteId) return;
+    const shareUrl = `${window.location.origin}/notes/${uploadedNoteId}`;
+    try {
+      await navigator.clipboard.writeText(shareUrl);
+      setCopiedUploadedLink(true);
+      showToast("Note link copied to clipboard.", "success");
+      window.setTimeout(() => setCopiedUploadedLink(false), 2500);
+    } catch {
+      showToast("Could not copy note link.", "error");
+    }
+  }
+
   if (classes.length === 0) {
     return (
       <Card>
         <h2 className="text-lg font-semibold text-ink">Upload PDF note</h2>
         <p className="mt-1.5 text-sm text-muted">
-          Create a class first in{" "}
+          Create an active class first in{" "}
           <Link
             href="/admin/classes"
             className="font-medium text-accent hover:underline"
@@ -117,52 +194,20 @@ export function UploadNoteCard({ classes }: { classes: NoteClassOption[] }) {
     );
   }
 
-  const displayError = clientError ?? state.error;
-  const uploadedShareUrl =
-    state.ok && state.noteId ? `${origin}/notes/${state.noteId}` : null;
-
-  async function handleCopyUploadedLink() {
-    if (!state.noteId) return;
-    const shareUrl = `${window.location.origin}/notes/${state.noteId}`;
-    try {
-      await navigator.clipboard.writeText(shareUrl);
-      setCopiedUploadedLink(true);
-      showToast("Note link copied to clipboard.", "success");
-      window.setTimeout(() => setCopiedUploadedLink(false), 2500);
-    } catch {
-      showToast("Could not copy note link.", "error");
-    }
-  }
+  const uploadedShareUrl = uploadedNoteId
+    ? `${origin}/notes/${uploadedNoteId}`
+    : null;
 
   return (
     <Card>
       <h2 className="text-lg font-semibold text-ink">Upload PDF note</h2>
       <p className="mt-1 text-sm text-muted">
-        PDF only, maximum 10 MB. Stored privately and accessible only to
-        students enrolled in the selected class.
+        PDF only, maximum 10 MB. Uploaded directly to private storage and
+        accessible only to students enrolled in the selected class.
       </p>
 
       <form
-        action={formAction}
-        onSubmit={(event) => {
-          const file = fileInputRef.current?.files?.[0];
-          if (!title.trim() || title.trim().length < 2) {
-            event.preventDefault();
-            setClientError("Title must be at least 2 characters.");
-            return;
-          }
-          if (!file) {
-            event.preventDefault();
-            setClientError("Choose a PDF file to upload.");
-            return;
-          }
-          if (file.size > MAX_BYTES) {
-            event.preventDefault();
-            setClientError("PDF file cannot exceed 10 MB.");
-            return;
-          }
-          setClientError(null);
-        }}
+        onSubmit={handleSubmit}
         className="mt-4 grid gap-4 md:grid-cols-2"
         noValidate
       >
@@ -177,7 +222,8 @@ export function UploadNoteCard({ classes }: { classes: NoteClassOption[] }) {
             id={classSelectId}
             name="classId"
             disabled={isPending}
-            defaultValue={classes[0]?.id}
+            value={classId}
+            onChange={(e) => setClassId(e.target.value)}
             className="min-h-[44px] w-full rounded-[10px] border border-line bg-white px-3.5 py-2.5 text-base text-ink focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/25 disabled:bg-bg disabled:text-muted"
           >
             {classes.map((cls) => (
@@ -221,7 +267,7 @@ export function UploadNoteCard({ classes }: { classes: NoteClassOption[] }) {
         {isPending ? (
           <div className="md:col-span-2">
             <UploadProgressIndicator
-              label="Uploading PDF note..."
+              label={uploadStageLabel}
               detail={selectedFileInfo}
             />
           </div>
@@ -229,14 +275,14 @@ export function UploadNoteCard({ classes }: { classes: NoteClassOption[] }) {
 
         <div className="flex flex-wrap items-center justify-between gap-3 md:col-span-2">
           <div>
-            {displayError ? (
+            {error ? (
               <p role="alert" className="text-sm font-medium text-accent">
-                {displayError}
+                {error}
               </p>
-            ) : state.ok && state.message ? (
+            ) : successMessage ? (
               <div className="flex flex-col gap-2">
                 <p role="status" className="text-sm font-medium text-teal">
-                  {state.message}
+                  {successMessage}
                 </p>
                 {uploadedShareUrl ? (
                   <div className="flex flex-wrap items-center gap-2">

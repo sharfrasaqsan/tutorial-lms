@@ -1,6 +1,7 @@
 import Papa from "papaparse";
 import * as XLSX from "xlsx";
 import {
+  MAX_BULK_QUESTION_ROWS,
   rebuildBulkParseResult,
   validatePreviewRow,
   type BulkParseResult,
@@ -8,6 +9,8 @@ import {
 } from "./bulk-validation";
 
 export type { BulkParseResult, PreviewQuestionRow } from "./bulk-validation";
+
+export const MAX_SPREADSHEET_FILE_BYTES = 2 * 1024 * 1024; // 2 MB
 
 export const TEMPLATE_COLUMNS = [
   "question",
@@ -18,9 +21,11 @@ export const TEMPLATE_COLUMNS = [
   "correct",
 ] as const;
 
+export const OPTIONAL_TEMPLATE_COLUMNS = ["image"] as const;
+
 export function downloadQuestionsTemplate(): void {
   const sampleData: string[][] = [
-    [...TEMPLATE_COLUMNS],
+    [...TEMPLATE_COLUMNS, ...OPTIONAL_TEMPLATE_COLUMNS],
     [
       "What is the SI unit of electric current?",
       "Volt",
@@ -28,6 +33,7 @@ export function downloadQuestionsTemplate(): void {
       "Ohm",
       "Watt",
       "B",
+      "",
     ],
     [
       "Which organelle is responsible for cellular respiration in eukaryotes?",
@@ -36,6 +42,7 @@ export function downloadQuestionsTemplate(): void {
       "Mitochondrion",
       "Lysosome",
       "C",
+      "",
     ],
   ];
 
@@ -47,6 +54,7 @@ export function downloadQuestionsTemplate(): void {
     { wch: 22 },
     { wch: 22 },
     { wch: 10 },
+    { wch: 20 },
   ];
 
   const workbook = XLSX.utils.book_new();
@@ -59,15 +67,48 @@ function cellToString(value: unknown): string {
   return String(value).trim();
 }
 
+/**
+ * Reads an Excel (.xlsx) workbook buffer into a 2D matrix using formatted
+ * display text (`raw: false` + `cellNF: true`) so values like "0.50", "1.0",
+ * "007", "1,000", dates, and formula results are preserved as displayed.
+ */
+export function readExcelWorkbookBuffer(
+  buffer: ArrayBuffer | Uint8Array
+): { matrix: string[][] } | { error: string } {
+  try {
+    const workbook = XLSX.read(buffer, {
+      type: "array",
+      cellNF: true,
+      cellDates: false,
+    });
+    const firstSheetName = workbook.SheetNames[0];
+    const sheet = firstSheetName ? workbook.Sheets[firstSheetName] : undefined;
+    if (!sheet) {
+      return { error: "The Excel workbook contains no sheets." };
+    }
+    const matrix = XLSX.utils.sheet_to_json<unknown[]>(sheet, {
+      header: 1,
+      defval: "",
+      blankrows: true,
+      raw: false,
+    });
+    return {
+      matrix: matrix.map((row) => row.map((cell) => cellToString(cell))),
+    };
+  } catch {
+    return {
+      error: "Could not read Excel (.xlsx) file. Make sure it is not corrupted.",
+    };
+  }
+}
+
 async function readSpreadsheetRows(
   file: File
-): Promise<{ matrix: unknown[][] } | { error: string }> {
+): Promise<{ matrix: string[][] } | { error: string }> {
   const lowerName = file.name.toLowerCase();
 
   if (lowerName.endsWith(".csv")) {
     const rawText = (await file.text()).replace(/^\uFEFF/, "");
-    // Remove trailing single newline so final empty EOF line isn't treated as a row,
-    // while keeping internal blank lines intact so spreadsheet row numbers stay exact.
     const cleanedText = rawText.replace(/\r?\n$/, "");
     const parsed = Papa.parse<string[]>(cleanedText, {
       skipEmptyLines: false,
@@ -83,25 +124,8 @@ async function readSpreadsheetRows(
   }
 
   if (lowerName.endsWith(".xlsx")) {
-    try {
-      const buffer = await file.arrayBuffer();
-      const workbook = XLSX.read(buffer, { type: "array" });
-      const firstSheetName = workbook.SheetNames[0];
-      const sheet = firstSheetName ? workbook.Sheets[firstSheetName] : undefined;
-      if (!sheet) {
-        return { error: "The Excel workbook contains no sheets." };
-      }
-      const matrix = XLSX.utils.sheet_to_json<unknown[]>(sheet, {
-        header: 1,
-        defval: "",
-        blankrows: true,
-      });
-      return { matrix };
-    } catch {
-      return {
-        error: "Could not read Excel (.xlsx) file. Make sure it is not corrupted.",
-      };
-    }
+    const buffer = await file.arrayBuffer();
+    return readExcelWorkbookBuffer(buffer);
   }
 
   return {
@@ -112,6 +136,14 @@ async function readSpreadsheetRows(
 export async function parseAndValidateQuestionsFile(
   file: File
 ): Promise<BulkParseResult> {
+  if (file.size > MAX_SPREADSHEET_FILE_BYTES) {
+    return {
+      rows: [],
+      validInputs: [],
+      errors: ["Spreadsheet file cannot exceed 2 MB."],
+    };
+  }
+
   const loaded = await readSpreadsheetRows(file);
   if ("error" in loaded) {
     return {
@@ -172,7 +204,6 @@ export async function parseAndValidateQuestionsFile(
     const option_d = cellToString(rawRow[dIdx]);
     const correct_raw = cellToString(rawRow[correctIdx]);
 
-    // Skip completely empty spreadsheet rows while preserving exact row numbers below them
     if (
       !question_text &&
       !option_a &&
@@ -194,13 +225,23 @@ export async function parseAndValidateQuestionsFile(
         correct_raw,
       })
     );
+
+    if (rows.length > MAX_BULK_QUESTION_ROWS) {
+      return {
+        rows: [],
+        validInputs: [],
+        errors: [
+          `File has more than ${MAX_BULK_QUESTION_ROWS} question rows. Split into smaller batches.`,
+        ],
+      };
+    }
   }
 
   if (rows.length === 0) {
     return {
       rows: [],
       validInputs: [],
-      errors: ["No question rows found beneath Row 1."],
+      errors: ["The uploaded file contains no question rows."],
     };
   }
 

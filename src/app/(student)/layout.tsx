@@ -9,7 +9,7 @@ async function AuthenticatedStudentShell({
 }: {
   children: ReactNode;
 }) {
-  const profile = await requireStudent();
+  const profile = await requireStudent({ allowMustChangePassword: true });
 
   return (
     <RoleShell

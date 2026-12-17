@@ -2,9 +2,10 @@ import { Suspense } from "react";
 import type { Metadata } from "next";
 import { ListSkeleton, PageHeader } from "@/components/ui";
 import { fetchAdminMarksOverviewData } from "@/lib/admin/marks-queries";
-import { requireAdmin } from "@/lib/auth/session";
+import { requireStaff } from "@/lib/auth/session";
 import { COLLEGE_NAME } from "@/lib/constants";
 import { getCurrentColomboDateInput } from "@/lib/utils/datetime";
+import { parsePaginationParams } from "@/lib/utils/pagination";
 import { isValidUuid } from "@/lib/utils/uuid";
 import { AdminMarksWorkspace } from "./AdminMarksWorkspace";
 
@@ -15,15 +16,23 @@ export const metadata: Metadata = {
 async function AdminMarksContent({
   searchParams,
 }: {
-  searchParams: Promise<{ tab?: string; examId?: string }>;
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
-  await requireAdmin();
+  await requireStaff();
   const params = await searchParams;
-  const activeTab = params.tab === "paper" ? "paper" : "online";
+  const rawTab = Array.isArray(params.tab) ? params.tab[0] : params.tab;
+  const activeTab = rawTab === "paper" ? "paper" : "online";
+  const rawExamId = Array.isArray(params.examId)
+    ? params.examId[0]
+    : params.examId;
   const requestedExamId =
-    params.examId && isValidUuid(params.examId) ? params.examId : undefined;
+    rawExamId && isValidUuid(rawExamId) ? rawExamId : undefined;
+  const { page, pageSize, from, to } = parsePaginationParams(params, 25);
 
-  const data = await fetchAdminMarksOverviewData(activeTab, requestedExamId);
+  const data = await fetchAdminMarksOverviewData(activeTab, requestedExamId, {
+    from,
+    to,
+  });
   const defaultDate = getCurrentColomboDateInput();
 
   return (
@@ -35,6 +44,9 @@ async function AdminMarksContent({
       onlineStats={data.onlineStats}
       classesWithStudents={data.classesWithStudents}
       paperGroups={data.paperGroups}
+      paperTotalCount={data.paperTotalCount}
+      paperPage={page}
+      paperPageSize={pageSize}
       defaultDate={defaultDate}
     />
   );
@@ -43,7 +55,7 @@ async function AdminMarksContent({
 export default function AdminMarksPage({
   searchParams,
 }: {
-  searchParams: Promise<{ tab?: string; examId?: string }>;
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
   return (
     <>

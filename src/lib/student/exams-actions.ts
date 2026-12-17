@@ -2,7 +2,9 @@
 
 import { revalidatePath } from "next/cache";
 import { requireStudent } from "@/lib/auth/session";
+import { parseDbError } from "@/lib/errors/db-errors";
 import type { McqOption } from "@/lib/exams/status";
+import { logError } from "@/lib/log";
 import { createClient } from "@/lib/supabase/server";
 import { isValidUuid } from "@/lib/utils/uuid";
 
@@ -40,12 +42,15 @@ export async function startExamAttemptAction(
   });
 
   if (error || !data) {
-    const message = error?.message ?? "Could not start exam.";
+    if (error) {
+      await logError("student.exams.startAttempt", error, { examId });
+    }
+    const parsed = parseDbError(error);
 
     // If the student already submitted or their attempt expired, finalize and send to result
     if (
-      message.includes("already submitted") ||
-      message.includes("expired")
+      parsed.code === "ATTEMPT_SUBMITTED" ||
+      parsed.code === "ATTEMPT_EXPIRED"
     ) {
       await supabase.rpc("finalize_expired_attempts", { p_exam_id: examId });
       const { data: existing } = await supabase
@@ -68,7 +73,7 @@ export async function startExamAttemptAction(
     return {
       ok: false,
       attemptId: null,
-      error: message,
+      error: parsed.message,
     };
   }
 
@@ -83,6 +88,9 @@ export async function startExamAttemptAction(
   };
 }
 
+/**
+ * @deprecated ExamRunner now calls `saveAnswer` in `@/lib/exams/client-rpc` directly.
+ */
 export async function saveExamAnswerAction(
   attemptId: string,
   questionId: string,
@@ -112,21 +120,28 @@ export async function saveExamAnswerAction(
   });
 
   if (error) {
-    const msg = error.message ?? "Failed to save answer.";
+    await logError("student.exams.saveAnswer", error, {
+      attemptId,
+      questionId,
+    });
+    const parsed = parseDbError(error);
     const expiredOrSubmitted =
-      msg.includes("already been submitted") ||
-      msg.includes("deadline has passed");
+      parsed.code === "ATTEMPT_SUBMITTED" ||
+      parsed.code === "ATTEMPT_EXPIRED";
 
     return {
       ok: false,
       expiredOrSubmitted,
-      error: msg,
+      error: parsed.message,
     };
   }
 
   return { ok: true, error: null };
 }
 
+/**
+ * @deprecated ExamRunner now calls `submitAttempt` in `@/lib/exams/client-rpc` directly.
+ */
 export async function submitExamAttemptAction(
   attemptId: string
 ): Promise<SubmitAttemptActionResult> {
@@ -142,9 +157,10 @@ export async function submitExamAttemptAction(
   });
 
   if (error) {
+    await logError("student.exams.submitAttempt", error, { attemptId });
     return {
       ok: false,
-      error: error.message || "Could not submit exam. Please try again.",
+      error: parseDbError(error).message,
     };
   }
 
@@ -156,6 +172,9 @@ export async function submitExamAttemptAction(
   return { ok: true, error: null };
 }
 
+/**
+ * @deprecated ExamRunner now calls `recordViolation` in `@/lib/exams/client-rpc` directly.
+ */
 export async function recordAttemptViolationAction(
   attemptId: string,
   reason: string
@@ -173,6 +192,9 @@ export async function recordAttemptViolationAction(
   });
 
   if (error || typeof data !== "number") {
+    if (error) {
+      await logError("student.exams.recordViolation", error, { attemptId });
+    }
     return { ok: false, violationCount: null };
   }
 

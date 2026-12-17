@@ -84,25 +84,69 @@ export async function updateSession(
     );
   }
 
-  const { data: profile, error: profileError } = await supabase
-    .from("profiles")
-    .select("role, is_active")
-    .eq("id", userId)
-    .maybeSingle<{ role: "admin" | "student"; is_active: boolean }>();
+  let role: "admin" | "assistant" | "student" | null = null;
+  let isActive: boolean | null = null;
 
-  if (profileError || !profile || !profile.is_active) {
-    await supabase.auth.signOut();
-    return buildRedirect(
-      request,
-      supabaseResponse,
-      "/login",
-      profile && !profile.is_active ? { reason: "inactive" } : undefined
-    );
+  // Note: Custom Access Token Hook claims (user_role, is_active) can be stale
+  // until token refresh; RPC-level is_active_student()/is_admin()/is_staff_for_class()
+  // checks remain the real authorization boundary.
+  const claims = claimsData?.claims as
+    | { user_role?: unknown; is_active?: unknown }
+    | undefined;
+  if (
+    claims &&
+    (claims.user_role === "admin" ||
+      claims.user_role === "assistant" ||
+      claims.user_role === "student") &&
+    typeof claims.is_active === "boolean"
+  ) {
+    role = claims.user_role;
+    isActive = claims.is_active;
+  } else {
+    const { data: profile, error: profileError } = await supabase
+      .from("profiles")
+      .select("role, is_active")
+      .eq("id", userId)
+      .maybeSingle<{
+        role: "admin" | "assistant" | "student";
+        is_active: boolean;
+      }>();
+
+    if (profileError) {
+      // Transient DB error: do NOT sign the user out; pass through and let RLS/RPC guards decide.
+      return supabaseResponse;
+    }
+
+    if (!profile) {
+      await supabase.auth.signOut();
+      return buildRedirect(request, supabaseResponse, "/login");
+    }
+
+    role = profile.role;
+    isActive = profile.is_active;
   }
 
-  if (profile.role === "admin") {
+  if (!isActive) {
+    await supabase.auth.signOut();
+    return buildRedirect(request, supabaseResponse, "/login", {
+      reason: "inactive",
+    });
+  }
+
+  if (role === "admin") {
     if (isLoginRoute || pathname === "/" || !isAdminRoute) {
       return buildRedirect(request, supabaseResponse, "/admin");
+    }
+    return supabaseResponse;
+  }
+
+  if (role === "assistant") {
+    const isAssistantAllowed =
+      pathname.startsWith("/admin/notes") ||
+      pathname.startsWith("/admin/exams") ||
+      pathname.startsWith("/admin/marks");
+    if (isLoginRoute || pathname === "/" || !isAssistantAllowed) {
+      return buildRedirect(request, supabaseResponse, "/admin/notes");
     }
     return supabaseResponse;
   }

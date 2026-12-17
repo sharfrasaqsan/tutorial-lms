@@ -8,6 +8,9 @@ export type NavIconName =
   | "notes"
   | "exams"
   | "marks"
+  | "analytics"
+  | "activity"
+  | "account"
   | "more"
   | "close";
 
@@ -78,6 +81,26 @@ export function NavIcon({
           <path d="M7 16v-5" />
           <path d="M12 16V7" />
           <path d="M17 16v-8" />
+        </svg>
+      );
+    case "analytics":
+      return (
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className={shared}>
+          <path d="M3 3v18h18" />
+          <path d="m7 14 4-4 3 3 5-6" />
+        </svg>
+      );
+    case "activity":
+      return (
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className={shared}>
+          <path d="M3 12h4l2.5-6 4 12 2.5-6H21" />
+        </svg>
+      );
+    case "account":
+      return (
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className={shared}>
+          <circle cx="12" cy="8" r="4" />
+          <path d="M4 20a8 8 0 0 1 16 0" />
         </svg>
       );
     case "more":
