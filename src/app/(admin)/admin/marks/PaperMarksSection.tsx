@@ -432,11 +432,11 @@ export function PaperMarksSection({
             className="mt-4 flex flex-col gap-5"
             noValidate
           >
-            <div className="grid gap-4 md:grid-cols-4">
-              <div className="flex flex-col gap-1.5">
+            <div className="grid items-end gap-4 md:grid-cols-4">
+              <div className="flex flex-col gap-1">
                 <label
                   htmlFor={classSelectId}
-                  className="text-sm font-medium text-ink"
+                  className="text-xs font-semibold text-ink/90"
                 >
                   Class
                 </label>
@@ -445,7 +445,7 @@ export function PaperMarksSection({
                   value={selectedClassId}
                   disabled={isPending}
                   onChange={(e) => handleClassChange(e.target.value)}
-                  className="min-h-[44px] w-full rounded-[10px] border border-line bg-white px-3.5 py-2.5 text-base text-ink focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/25"
+                  className="min-h-[44px] w-full rounded-[9px] border border-line bg-white px-3 py-2 text-[14px] text-ink focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/20 lg:min-h-[38px] lg:text-[13px]"
                 >
                   {classesWithStudents.map((cls) => (
                     <option key={cls.id} value={cls.id}>
@@ -550,7 +550,7 @@ export function PaperMarksSection({
                                 }
                                 onKeyDown={(e) => handleGridKeyDown(e, idx)}
                                 disabled={isPending || isAbsent}
-                                className="min-h-[44px] w-full rounded-[10px] border border-line bg-white px-3 py-2 text-base text-ink placeholder:text-muted/70 focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/25 disabled:bg-bg disabled:text-muted"
+                                className="min-h-[44px] w-full rounded-[9px] border border-line bg-white px-3 py-2 text-[14px] text-ink placeholder:text-muted/75 focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/20 disabled:bg-bg disabled:text-muted lg:min-h-[38px] lg:text-[13px]"
                               />
                             </td>
                             <td className="px-4 py-2 text-center">
