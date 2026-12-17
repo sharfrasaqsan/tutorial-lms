@@ -11,7 +11,7 @@ export interface ButtonProps extends ComponentPropsWithRef<"button"> {
 
 const variantClasses: Record<ButtonVariant, string> = {
   primary:
-    "bg-accent text-white border-accent hover:opacity-92 active:opacity-85",
+    "bg-accent text-white border-accent shadow-[0_1px_2px_rgba(194,59,30,0.18)] hover:opacity-92 active:opacity-85",
   secondary:
     "bg-white text-ink border-line hover:bg-bg active:bg-line/50",
 };
@@ -30,7 +30,7 @@ export function Button({
       type={type}
       disabled={disabled || isLoading}
       className={cn(
-        "inline-flex min-h-[44px] items-center justify-center gap-2 rounded-[10px] border px-4 py-2.5 text-sm font-medium transition-colors",
+        "inline-flex min-h-[44px] items-center justify-center gap-2 rounded-[9px] border px-3.5 py-2 text-[13px] font-medium transition-colors lg:min-h-[38px]",
         "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent",
         "disabled:cursor-not-allowed disabled:opacity-55",
         variantClasses[variant],

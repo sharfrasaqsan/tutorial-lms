@@ -2,6 +2,7 @@ import { Suspense } from "react";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { StudentNoteButton } from "@/app/(student)/notes/StudentNoteButton";
+import { NextExamCountdown } from "@/app/(student)/home/NextExamCountdown";
 import { Badge, Button, Card, HomeDashboardSkeleton, PageHeader } from "@/components/ui";
 import { requireStudent } from "@/lib/auth/session";
 import { COLLEGE_NAME } from "@/lib/constants";
@@ -27,9 +28,9 @@ async function StudentHomeContent() {
         description="Your next scheduled exam, latest marks, and newest class notes."
       />
 
-      <div className="grid grid-cols-1 gap-6 md:grid-cols-2 lg:grid-cols-[1.4fr_1fr]">
+      <div className="grid grid-cols-1 gap-5 md:grid-cols-2 lg:grid-cols-[1.4fr_1fr]">
         {/* Next Exam Card — full width across all breakpoints */}
-        <Card className="md:col-span-2">
+        <Card className="border-l-[3px] border-l-accent md:col-span-2">
           <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
@@ -54,14 +55,23 @@ async function StudentHomeContent() {
 
               {nextExam ? (
                 <>
-                  <h2 className="mt-2 text-xl font-semibold text-ink sm:text-2xl">
+                  <h2 className="mt-1.5 text-lg font-semibold text-ink sm:text-xl">
                     {nextExam.title}
                   </h2>
-                  <p className="mt-1 text-sm text-muted">
+                  <p className="mt-1 text-[13px] text-muted">
                     {nextExam.actionKind === "upcoming"
                       ? `Opens ${nextExam.opensLabel} · ${nextExam.durationMinutes} min`
                       : `Closes ${nextExam.closesLabel} · ${nextExam.durationMinutes} min`}
                   </p>
+                  <NextExamCountdown
+                    targetIso={
+                      nextExam.actionKind === "upcoming"
+                        ? nextExam.opensAt
+                        : nextExam.closesAt
+                    }
+                    initialServerNowMs={homeData.serverNowMs}
+                    mode={nextExam.actionKind === "upcoming" ? "upcoming" : "open"}
+                  />
                 </>
               ) : (
                 <>

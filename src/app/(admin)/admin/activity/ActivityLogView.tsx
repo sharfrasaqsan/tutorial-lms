@@ -1,6 +1,5 @@
 "use client";
 
-import { useState } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Badge, Button, Card, EmptyState, Pagination } from "@/components/ui";
 
@@ -17,9 +16,9 @@ export interface ActivityLogItem {
 
 const KNOWN_ACTIONS: ReadonlyArray<{ value: string; label: string }> = [
   { value: "", label: "All actions" },
-  { value: "attempt.reopen", label: "Attempt reopened" },
-  { value: "attempt.extend", label: "Attempt time extended" },
-  { value: "attempt.force_submit", label: "Attempt force-submitted" },
+  { value: "attempt.reopen", label: "Exam attempt reopened" },
+  { value: "attempt.extend", label: "Exam time extended" },
+  { value: "attempt.force_submit", label: "Exam submitted by teacher" },
   { value: "question.key_correct", label: "Answer key corrected" },
   { value: "question.void", label: "Question voided" },
   { value: "paper_exam.create", label: "Paper exam created" },
@@ -29,14 +28,68 @@ const KNOWN_ACTIONS: ReadonlyArray<{ value: string; label: string }> = [
   { value: "class.archive", label: "Class archived" },
   { value: "class.unarchive", label: "Class restored" },
   { value: "class.delete", label: "Class deleted" },
+  { value: "class.rollover", label: "Year rollover completed" },
   { value: "enrollment.add", label: "Student enrolled" },
-  { value: "enrollment.bulk_add", label: "Students bulk enrolled" },
-  { value: "enrollment.remove", label: "Student unenrolled" },
+  { value: "enrollment.bulk_add", label: "Students enrolled in bulk" },
+  { value: "enrollment.remove", label: "Student removed from class" },
   { value: "note.delete", label: "Note deleted" },
-  { value: "student.activate", label: "Student activated" },
-  { value: "student.deactivate", label: "Student deactivated" },
+  { value: "student.activate", label: "Student account activated" },
+  { value: "student.deactivate", label: "Student account deactivated" },
   { value: "student.password_reset", label: "Student password reset" },
 ];
+
+const ACTION_LABEL_MAP: Record<string, string> = Object.fromEntries(
+  KNOWN_ACTIONS.filter((a) => a.value !== "").map((a) => [a.value, a.label])
+);
+
+const ENTITY_LABEL_MAP: Record<string, string> = {
+  attempt: "Online exam attempt",
+  attempts: "Online exam attempt",
+  question: "Exam question",
+  questions: "Exam question",
+  paper_exam: "Paper exam",
+  paper_exams: "Paper exam",
+  exam: "Online exam",
+  exams: "Online exam",
+  class: "Class",
+  classes: "Class",
+  enrollment: "Class enrollment",
+  enrollments: "Class enrollment",
+  note: "Class note",
+  notes: "Class note",
+  profile: "Student account",
+  profiles: "Student account",
+  student: "Student account",
+  students: "Student account",
+};
+
+function humanizeToken(raw: string): string {
+  const cleaned = raw.replace(/[._]+/g, " ").trim();
+  if (!cleaned) return "Update";
+  return cleaned.charAt(0).toUpperCase() + cleaned.slice(1);
+}
+
+function getActionLabel(action: string): string {
+  return ACTION_LABEL_MAP[action] ?? humanizeToken(action);
+}
+
+function getEntityLabel(entity: string): string {
+  return ENTITY_LABEL_MAP[entity] ?? humanizeToken(entity);
+}
+
+function extractSubjectName(payload: unknown): string | null {
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+    return null;
+  }
+  const record = payload as Record<string, unknown>;
+  for (const key of ["title", "full_name", "name", "student_code"]) {
+    const val = record[key];
+    if (typeof val === "string" && val.trim().length > 0) {
+      return val.trim();
+    }
+  }
+  return null;
+}
 
 function getActionBadgeVariant(
   action: string
@@ -64,66 +117,26 @@ function getActionBadgeVariant(
 }
 
 function ActivityRow({ item }: { item: ActivityLogItem }) {
-  const [expanded, setExpanded] = useState(false);
-  const hasPayload = item.before !== null || item.after !== null;
+  const subjectName =
+    extractSubjectName(item.after) ?? extractSubjectName(item.before);
 
   return (
     <div className="border-b border-line px-4 py-3.5 last:border-b-0 sm:px-6">
-      <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-        <div className="min-w-0 space-y-1">
-          <div className="flex flex-wrap items-center gap-2">
-            <Badge variant={getActionBadgeVariant(item.action)}>
-              {item.action}
-            </Badge>
-            <span className="text-xs font-medium text-muted">
-              {item.entity}
-              {item.entityId ? ` · ${item.entityId.slice(0, 8)}…` : ""}
-            </span>
-          </div>
-          <p className="text-xs text-muted">
-            By <span className="font-medium text-ink">{item.actorName}</span> ·{" "}
-            {item.createdAtLabel}
-          </p>
+      <div className="min-w-0 space-y-1">
+        <div className="flex flex-wrap items-center gap-2">
+          <Badge variant={getActionBadgeVariant(item.action)}>
+            {getActionLabel(item.action)}
+          </Badge>
+          <span className="text-xs font-medium text-muted">
+            {getEntityLabel(item.entity)}
+            {subjectName ? ` · ${subjectName}` : ""}
+          </span>
         </div>
-
-        {hasPayload && (
-          <div className="shrink-0">
-            <Button
-              variant="secondary"
-              type="button"
-              onClick={() => setExpanded((prev) => !prev)}
-              aria-expanded={expanded}
-            >
-              {expanded ? "Hide JSON" : "View details"}
-            </Button>
-          </div>
-        )}
+        <p className="text-xs text-muted">
+          By <span className="font-medium text-ink">{item.actorName}</span> ·{" "}
+          {item.createdAtLabel}
+        </p>
       </div>
-
-      {expanded && hasPayload && (
-        <div className="mt-3 grid gap-3 rounded-xl border border-line bg-bg p-3 sm:grid-cols-2">
-          <div>
-            <p className="mb-1 text-xs font-semibold uppercase tracking-wide text-muted">
-              Before
-            </p>
-            <pre className="max-h-48 overflow-auto rounded-lg border border-line bg-white p-2.5 text-xs text-ink">
-              {item.before !== null
-                ? JSON.stringify(item.before, null, 2)
-                : "null"}
-            </pre>
-          </div>
-          <div>
-            <p className="mb-1 text-xs font-semibold uppercase tracking-wide text-muted">
-              After
-            </p>
-            <pre className="max-h-48 overflow-auto rounded-lg border border-line bg-white p-2.5 text-xs text-ink">
-              {item.after !== null
-                ? JSON.stringify(item.after, null, 2)
-                : "null"}
-            </pre>
-          </div>
-        </div>
-      )}
     </div>
   );
 }
@@ -224,8 +237,8 @@ export function ActivityLogView({
           title="No activity recorded"
           description={
             hasFilters
-              ? "No audit events match the selected action or date."
-              : "Sensitive admin changes will appear here once performed."
+              ? "No activity records match the selected action or date."
+              : "Important changes made by teachers and staff will appear here."
           }
         />
       ) : (
@@ -239,7 +252,7 @@ export function ActivityLogView({
             currentPage={currentPage}
             totalItems={totalCount}
             pageSize={pageSize}
-            itemLabel="events"
+            itemLabel="entries"
           />
         </Card>
       )}

@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { getCurrentProfile, requireStaff } from "@/lib/auth/session";
 import { logError } from "@/lib/log";
+import { sendPushToClassStudents } from "@/lib/notifications/web-push";
 import { createClient } from "@/lib/supabase/server";
 import { isValidUuid } from "@/lib/utils/uuid";
 
@@ -288,6 +289,12 @@ export async function finalizeNoteUploadAction(
   revalidatePath("/admin/notes");
   revalidatePath("/notes");
   revalidatePath("/home");
+
+  void sendPushToClassStudents(trimmedClassId, {
+    title: "New class note",
+    body: parsedTitle.title,
+    url: "/notes",
+  });
 
   return {
     ok: true,

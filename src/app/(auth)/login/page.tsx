@@ -28,15 +28,23 @@ export default function LoginPage({
   searchParams: Promise<{ reason?: string; next?: string }>;
 }) {
   return (
-    <main className="min-h-dvh bg-bg px-5 py-10 md:flex md:items-center md:justify-center md:px-6 md:py-12">
-      <section className="mx-auto w-full max-w-sm md:max-w-[420px] md:rounded-card md:border md:border-line md:bg-white md:p-8">
-        <header>
-          <p className="font-display text-xs font-semibold uppercase tracking-[0.14em] text-accent">
-            {COLLEGE_NAME}
-          </p>
-          <h1 className="mt-2 text-2xl font-semibold text-ink sm:text-3xl">
-            Sign in
-          </h1>
+    <main className="min-h-dvh bg-bg px-4 py-10 md:flex md:items-center md:justify-center md:px-6 md:py-12">
+      <section className="mx-auto w-full max-w-sm rounded-card border border-t-[3px] border-line border-t-accent bg-white p-6 shadow-[0_2px_8px_rgba(15,27,45,0.04)] md:max-w-[400px] md:p-7">
+        <header className="flex items-center gap-3">
+          <span
+            aria-hidden="true"
+            className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-[9px] bg-accent font-display text-xs font-bold text-white"
+          >
+            TC
+          </span>
+          <div>
+            <p className="font-display text-[11px] font-semibold uppercase tracking-[0.12em] text-accent">
+              {COLLEGE_NAME}
+            </p>
+            <h1 className="text-xl font-semibold text-ink sm:text-[22px]">
+              Sign in
+            </h1>
+          </div>
         </header>
 
         <Suspense

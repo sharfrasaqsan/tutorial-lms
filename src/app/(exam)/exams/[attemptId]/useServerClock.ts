@@ -54,11 +54,11 @@ export function useServerClock({
 
   // Sync with Postgres server_now() on mount and every 60 seconds
   useEffect(() => {
-    const controller = new AbortController();
+    let cancelled = false;
 
     async function syncClock() {
-      const res = await getServerNow(controller.signal);
-      if (!res.ok || controller.signal.aborted) return;
+      const res = await getServerNow();
+      if (!res.ok || cancelled) return;
 
       referenceRef.current = {
         serverMs: res.serverNowMs,
@@ -73,7 +73,7 @@ export function useServerClock({
     }, CLOCK_RESYNC_INTERVAL_MS);
 
     return () => {
-      controller.abort();
+      cancelled = true;
       window.clearInterval(resyncId);
     };
   }, []);

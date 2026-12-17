@@ -20,6 +20,8 @@ export interface StudentNextExamItem {
   title: string;
   className: string;
   academicYear: number;
+  opensAt: string;
+  closesAt: string;
   opensLabel: string;
   closesLabel: string;
   durationMinutes: number;
@@ -212,6 +214,7 @@ export async function fetchStudentMarksAndClasses(): Promise<{
  * (returns only nextExam, latest 3 marks, and latest 3 notes).
  */
 export async function fetchStudentHomeData(): Promise<{
+  serverNowMs: number;
   nextExam: StudentNextExamItem | null;
   latestMarks: StudentMarkListItem[];
   recentNotes: StudentRecentNoteItem[];
@@ -268,6 +271,8 @@ export async function fetchStudentHomeData(): Promise<{
         title: payload.nextExam.title,
         className: payload.nextExam.className,
         academicYear: payload.nextExam.academicYear,
+        opensAt: payload.nextExam.opensAt,
+        closesAt: payload.nextExam.closesAt,
         opensLabel: formatColomboDateTime(payload.nextExam.opensAt),
         closesLabel: formatColomboDateTime(payload.nextExam.closesAt),
         durationMinutes: payload.nextExam.durationMinutes,
@@ -320,6 +325,7 @@ export async function fetchStudentHomeData(): Promise<{
   );
 
   return {
+    serverNowMs: Date.now(),
     nextExam,
     latestMarks,
     recentNotes,

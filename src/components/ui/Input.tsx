@@ -23,8 +23,8 @@ export function Input({
   const describedBy = error ? errorId : hint ? hintId : undefined;
 
   return (
-    <div className="flex flex-col gap-1.5">
-      <label htmlFor={inputId} className="text-sm font-medium text-ink">
+    <div className="flex flex-col gap-1">
+      <label htmlFor={inputId} className="text-xs font-semibold text-ink/90">
         {label}
       </label>
       <input
@@ -32,9 +32,9 @@ export function Input({
         aria-invalid={Boolean(error)}
         aria-describedby={describedBy}
         className={cn(
-          "min-h-[44px] w-full rounded-[10px] border bg-white px-3.5 py-2.5 text-base text-ink",
-          "placeholder:text-muted/80",
-          "focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/25",
+          "min-h-[44px] w-full rounded-[9px] border bg-white px-3 py-2 text-[14px] text-ink lg:min-h-[38px] lg:text-[13px]",
+          "placeholder:text-muted/75",
+          "focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/20",
           "disabled:cursor-not-allowed disabled:bg-bg disabled:text-muted",
           error ? "border-accent" : "border-line",
           className
@@ -42,11 +42,11 @@ export function Input({
         {...props}
       />
       {error ? (
-        <p id={errorId} role="alert" className="text-sm font-medium text-accent">
+        <p id={errorId} role="alert" className="text-xs font-medium text-accent">
           {error}
         </p>
       ) : hint ? (
-        <p id={hintId} className="text-sm text-muted">
+        <p id={hintId} className="text-xs text-muted">
           {hint}
         </p>
       ) : null}

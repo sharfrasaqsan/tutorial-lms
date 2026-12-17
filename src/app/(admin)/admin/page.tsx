@@ -108,10 +108,12 @@ async function AdminDashboardContent() {
           <Link
             key={item.label}
             href={item.href}
-            className="rounded-card border border-line bg-white p-4 transition-colors hover:border-ink/40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent sm:p-5"
+            className="group rounded-card border border-line bg-white p-3.5 shadow-[0_1px_2px_rgba(15,27,45,0.03)] transition-colors hover:border-ink/35 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent sm:p-4"
           >
-            <p className="text-xs font-medium text-muted">{item.label}</p>
-            <p className="mt-1.5 font-display text-3xl font-bold text-ink">
+            <p className="text-[11px] font-semibold uppercase tracking-wide text-muted">
+              {item.label}
+            </p>
+            <p className="mt-1 font-display text-2xl font-bold tabular-nums text-ink group-hover:text-accent">
               {item.value}
             </p>
           </Link>
@@ -121,7 +123,7 @@ async function AdminDashboardContent() {
       <div className="grid gap-6 lg:grid-cols-[1.4fr_1fr]">
         <Card className="flex flex-col gap-4">
           <div className="flex items-baseline justify-between gap-2">
-            <h2 className="text-lg font-semibold text-ink">
+            <h2 className="text-base font-semibold text-ink">
               Recent exam submissions
             </h2>
             <Link
@@ -168,10 +170,10 @@ async function AdminDashboardContent() {
                       </div>
 
                       <div className="shrink-0 text-right">
-                        <p className="font-display text-xl font-bold text-ink">
+                        <p className="font-display text-lg font-bold tabular-nums text-ink">
                           {pct}%
                         </p>
-                        <p className="text-xs text-muted">
+                        <p className="text-[11px] tabular-nums text-muted">
                           {correct} / {total}
                         </p>
                       </div>
@@ -183,33 +185,33 @@ async function AdminDashboardContent() {
           )}
         </Card>
 
-        <Card className="flex flex-col gap-3">
-          <h2 className="text-lg font-semibold text-ink">Quick actions</h2>
-          <div className="flex flex-col gap-2.5">
+        <Card className="flex flex-col gap-2.5">
+          <h2 className="text-base font-semibold text-ink">Quick actions</h2>
+          <div className="flex flex-col gap-2">
             <Link
               href="/admin/students"
-              className="flex min-h-[44px] items-center justify-between rounded-[10px] border border-line bg-white px-4 py-2.5 text-sm font-medium text-ink transition-colors hover:bg-bg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+              className="flex min-h-[44px] items-center justify-between rounded-[9px] border border-line bg-white px-3.5 py-2 text-[13px] font-medium text-ink transition-colors hover:bg-bg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent lg:min-h-[38px]"
             >
               <span>Create student account</span>
               <span className="text-accent">&rarr;</span>
             </Link>
             <Link
               href="/admin/exams"
-              className="flex min-h-[44px] items-center justify-between rounded-[10px] border border-line bg-white px-4 py-2.5 text-sm font-medium text-ink transition-colors hover:bg-bg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+              className="flex min-h-[44px] items-center justify-between rounded-[9px] border border-line bg-white px-3.5 py-2 text-[13px] font-medium text-ink transition-colors hover:bg-bg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent lg:min-h-[38px]"
             >
               <span>Schedule MCQ exam</span>
               <span className="text-accent">&rarr;</span>
             </Link>
             <Link
               href="/admin/notes"
-              className="flex min-h-[44px] items-center justify-between rounded-[10px] border border-line bg-white px-4 py-2.5 text-sm font-medium text-ink transition-colors hover:bg-bg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+              className="flex min-h-[44px] items-center justify-between rounded-[9px] border border-line bg-white px-3.5 py-2 text-[13px] font-medium text-ink transition-colors hover:bg-bg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent lg:min-h-[38px]"
             >
               <span>Upload PDF notes</span>
               <span className="text-accent">&rarr;</span>
             </Link>
             <Link
               href="/admin/marks?tab=paper"
-              className="flex min-h-[44px] items-center justify-between rounded-[10px] border border-line bg-white px-4 py-2.5 text-sm font-medium text-ink transition-colors hover:bg-bg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+              className="flex min-h-[44px] items-center justify-between rounded-[9px] border border-line bg-white px-3.5 py-2 text-[13px] font-medium text-ink transition-colors hover:bg-bg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent lg:min-h-[38px]"
             >
               <span>Enter paper-exam marks</span>
               <span className="text-accent">&rarr;</span>

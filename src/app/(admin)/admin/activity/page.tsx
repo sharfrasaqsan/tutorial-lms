@@ -147,7 +147,7 @@ export default function AdminActivityPage({
     <div className="space-y-6">
       <PageHeader
         title="Activity Log"
-        description="Append-only audit trail of attempt reopens, key corrections, paper marks, deletions, and account changes."
+        description="History of exam reopens, answer key updates, paper marks, deletions, and account changes."
       />
       <Suspense fallback={<ListSkeleton rows={6} />}>
         <ActivityLogContent searchParams={searchParams} />

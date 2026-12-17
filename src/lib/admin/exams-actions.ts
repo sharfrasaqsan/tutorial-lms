@@ -5,6 +5,7 @@ import { requireAdmin, requireStaff } from "@/lib/auth/session";
 import { parseDbError, type DbErrorInput } from "@/lib/errors/db-errors";
 import type { McqOption } from "@/lib/exams/status";
 import { logError } from "@/lib/log";
+import { sendPushToClassStudents } from "@/lib/notifications/web-push";
 import { createClient } from "@/lib/supabase/server";
 import { colomboDateTimeLocalToUtcIso } from "@/lib/utils/datetime";
 import { isValidUuid } from "@/lib/utils/uuid";
@@ -316,6 +317,22 @@ export async function setExamPublishedAction(
   }
 
   revalidateExamPaths(examId);
+
+  if (nextPublished) {
+    const { data: examRow } = await supabase
+      .from("exams")
+      .select("class_id, title")
+      .eq("id", examId)
+      .maybeSingle();
+
+    if (examRow?.class_id && examRow?.title) {
+      void sendPushToClassStudents(examRow.class_id, {
+        title: "Exam scheduled",
+        body: examRow.title,
+        url: "/exams",
+      });
+    }
+  }
 
   return {
     ok: true,

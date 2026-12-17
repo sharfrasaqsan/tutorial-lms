@@ -1,6 +1,7 @@
 import { Suspense } from "react";
 import type { Metadata } from "next";
 import { Badge, Card, ListSkeleton, PageHeader } from "@/components/ui";
+import { PushNotificationToggle } from "@/components/pwa/PushNotificationToggle";
 import { requireStudent } from "@/lib/auth/session";
 import { COLLEGE_NAME } from "@/lib/constants";
 import { ChangePasswordForm } from "./ChangePasswordForm";
@@ -53,6 +54,8 @@ async function StudentAccountContent({
           {profile.is_active ? "Active" : "Inactive"}
         </Badge>
       </Card>
+
+      <PushNotificationToggle />
 
       <ChangePasswordForm mustChangePassword={mustChange} />
     </div>

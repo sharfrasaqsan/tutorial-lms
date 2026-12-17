@@ -23,7 +23,7 @@ export function RoleShell({
   subtitle,
   navLabel,
   maxPrimaryMobileTabs,
-  containerClassName = "max-w-[960px]",
+  containerClassName = "max-w-[1040px]",
   children,
 }: RoleShellProps) {
   return (
@@ -56,7 +56,7 @@ export function RoleShell({
           id="main-content"
           tabIndex={-1}
           className={cn(
-            "mx-auto w-full flex-1 px-4 pt-6 pb-24 sm:px-6 md:pb-10 lg:px-8 lg:py-8",
+            "mx-auto w-full flex-1 px-4 pt-5 pb-24 sm:px-6 md:pb-8 lg:px-7 lg:py-6",
             containerClassName
           )}
         >
