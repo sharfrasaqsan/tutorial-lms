@@ -1,6 +1,70 @@
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
 
+const NAV_HINT_COOKIE = "lms_nav_ctx";
+const NAV_HINT_TTL_MS = 60_000;
+type NavRole = "admin" | "assistant" | "student";
+
+function toBase64Url(bytes: Uint8Array): string {
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += 1) {
+    binary += String.fromCharCode(bytes[i] ?? 0);
+  }
+  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+async function signNavHint(payload: string, secret: string): Promise<string> {
+  const enc = new TextEncoder();
+  const key = await crypto.subtle.importKey(
+    "raw",
+    enc.encode(secret),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"]
+  );
+  const sig = await crypto.subtle.sign("HMAC", key, enc.encode(payload));
+  return toBase64Url(new Uint8Array(sig));
+}
+
+async function readNavHintCookie(
+  rawCookie: string | undefined,
+  expectedUserId: string,
+  secret: string
+): Promise<{ role: NavRole; isActive: boolean } | null> {
+  if (!rawCookie) return null;
+  const dotIdx = rawCookie.lastIndexOf(".");
+  if (dotIdx <= 0) return null;
+
+  const payload = rawCookie.slice(0, dotIdx);
+  const sig = rawCookie.slice(dotIdx + 1);
+  const expectedSig = await signNavHint(payload, secret);
+  if (sig !== expectedSig) return null;
+
+  const parts = payload.split("|");
+  if (parts.length !== 4) return null;
+  const [uid, role, activeFlag, expStr] = parts;
+  if (uid !== expectedUserId) return null;
+  if (role !== "admin" && role !== "assistant" && role !== "student") {
+    return null;
+  }
+  const expMs = Number(expStr);
+  if (!Number.isFinite(expMs) || Date.now() > expMs) return null;
+
+  return { role, isActive: activeFlag === "1" };
+}
+
+async function createNavHintValue(
+  userId: string,
+  role: NavRole,
+  isActive: boolean,
+  secret: string
+): Promise<string> {
+  const expMs = Date.now() + NAV_HINT_TTL_MS;
+  const payload = `${userId}|${role}|${isActive ? "1" : "0"}|${expMs}`;
+  const sig = await signNavHint(payload, secret);
+  return `${payload}.${sig}`;
+}
+
 function buildRedirect(
   request: NextRequest,
   supabaseResponse: NextResponse,
@@ -72,6 +136,9 @@ export async function updateSession(
   const isAdminRoute = pathname === "/admin" || pathname.startsWith("/admin/");
 
   if (claimsError || !userId) {
+    if (request.cookies.has(NAV_HINT_COOKIE)) {
+      supabaseResponse.cookies.delete(NAV_HINT_COOKIE);
+    }
     if (isLoginRoute) {
       return supabaseResponse;
     }
@@ -84,8 +151,9 @@ export async function updateSession(
     );
   }
 
-  let role: "admin" | "assistant" | "student" | null = null;
+  let role: NavRole | null = null;
   let isActive: boolean | null = null;
+  const hintSecret = process.env.SUPABASE_SERVICE_ROLE_KEY || supabaseAnonKey;
 
   // Note: Custom Access Token Hook claims (user_role, is_active) can be stale
   // until token refresh; RPC-level is_active_student()/is_admin()/is_staff_for_class()
@@ -103,30 +171,56 @@ export async function updateSession(
     role = claims.user_role;
     isActive = claims.is_active;
   } else {
-    const { data: profile, error: profileError } = await supabase
-      .from("profiles")
-      .select("role, is_active")
-      .eq("id", userId)
-      .maybeSingle<{
-        role: "admin" | "assistant" | "student";
-        is_active: boolean;
-      }>();
+    const cachedHint = await readNavHintCookie(
+      request.cookies.get(NAV_HINT_COOKIE)?.value,
+      userId,
+      hintSecret
+    );
+    if (cachedHint) {
+      role = cachedHint.role;
+      isActive = cachedHint.isActive;
+    } else {
+      const { data: profile, error: profileError } = await supabase
+        .from("profiles")
+        .select("role, is_active")
+        .eq("id", userId)
+        .maybeSingle<{
+          role: NavRole;
+          is_active: boolean;
+        }>();
 
-    if (profileError) {
-      // Transient DB error: do NOT sign the user out; pass through and let RLS/RPC guards decide.
-      return supabaseResponse;
+      if (profileError) {
+        // Transient DB error: do NOT sign the user out; pass through and let RLS/RPC guards decide.
+        return supabaseResponse;
+      }
+
+      if (!profile) {
+        supabaseResponse.cookies.delete(NAV_HINT_COOKIE);
+        await supabase.auth.signOut();
+        return buildRedirect(request, supabaseResponse, "/login");
+      }
+
+      role = profile.role;
+      isActive = profile.is_active;
+
+      const hintValue = await createNavHintValue(
+        userId,
+        role,
+        isActive,
+        hintSecret
+      );
+      supabaseResponse.cookies.set(NAV_HINT_COOKIE, hintValue, {
+        httpOnly: true,
+        sameSite: "lax",
+        path: "/",
+        maxAge: Math.floor(NAV_HINT_TTL_MS / 1000),
+        secure: process.env.NODE_ENV === "production",
+      });
     }
-
-    if (!profile) {
-      await supabase.auth.signOut();
-      return buildRedirect(request, supabaseResponse, "/login");
-    }
-
-    role = profile.role;
-    isActive = profile.is_active;
   }
 
   if (!isActive) {
+    supabaseResponse.cookies.delete(NAV_HINT_COOKIE);
     await supabase.auth.signOut();
     return buildRedirect(request, supabaseResponse, "/login", {
       reason: "inactive",

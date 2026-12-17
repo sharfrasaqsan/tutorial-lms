@@ -1,7 +1,7 @@
 "use client";
 
-import { useId } from "react";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { useId, useState } from "react";
+import { useSearchParams } from "next/navigation";
 import type { StudentCombinedMarkRow } from "@/lib/admin/marks-queries";
 import type { StudentNotifyBy } from "@/lib/admin/students-actions";
 import { cn } from "@/lib/utils/cn";
@@ -53,26 +53,26 @@ export function StudentManageTabs({
   availableClasses,
   marks,
 }: StudentManageTabsProps) {
-  const router = useRouter();
-  const pathname = usePathname();
   const searchParams = useSearchParams();
   const baseId = useId();
 
   const rawTab = searchParams.get("tab");
-  const activeTab: StudentManageTabKey = isValidTab(rawTab)
-    ? rawTab
-    : "profile";
+  const [activeTab, setActiveTab] = useState<StudentManageTabKey>(
+    isValidTab(rawTab) ? rawTab : "profile"
+  );
 
   function selectTab(nextTab: StudentManageTabKey) {
     if (nextTab === activeTab) return;
-    const params = new URLSearchParams(searchParams.toString());
-    if (nextTab === "profile") {
-      params.delete("tab");
-    } else {
-      params.set("tab", nextTab);
+    setActiveTab(nextTab);
+    if (typeof window !== "undefined") {
+      const url = new URL(window.location.href);
+      if (nextTab === "profile") {
+        url.searchParams.delete("tab");
+      } else {
+        url.searchParams.set("tab", nextTab);
+      }
+      window.history.replaceState(null, "", url.toString());
     }
-    const qs = params.toString();
-    router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
   }
 
   const tabs: Array<{
